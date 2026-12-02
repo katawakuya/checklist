@@ -6265,6 +6265,15 @@ function renderSection(sec, si, isHon){
     }
     var _isHidden = _allLocsMasked || (_isDummyItem && !_showDummy) || (_isCutterItem && !_showCutter) || (_isOdawaraItem && !_showOdawara)
       || (_skMode && _skIsPipeItem(item)) || _siteRuleHides(item);
+    // 現場ルールで省いた項目は、省いたことが分かるように1行だけ表示する（撮る場合はその場で戻せる）
+    if (_siteRuleHides(item) && !(_allLocsMasked || (_skMode && _skIsPipeItem(item)))) {
+      var _mr = _ckMasterRule('noYuka');
+      html += '<div class="site-rule-skip" style="margin:4px 0;padding:6px 10px;border:1px dashed #d97706;border-radius:8px;background:#fffbeb;color:#92400e;font-size:13px;display:flex;align-items:center;gap:8px;flex-wrap:wrap;">'
+        + '<span>⏭ <b>'+item.n+'</b> は省略中（この現場は掘削出来形を撮らず、復旧延長で検測する設定）</span>'
+        + (_mr ? '<small>現場マスタで設定。撮る場合は現場マスタの「掘削出来形の撮影」を変更</small>'
+               : '<button type="button" onclick="setSiteRule(\'noYuka\',false)" style="margin-left:auto;padding:4px 10px;border:1px solid #d97706;border-radius:6px;background:#fff;color:#92400e;font-size:13px;cursor:pointer;">この現場でも撮る</button>')
+        + '</div>';
+    }
     var _combinedStyle = _isHidden ? ' style="display:none;"' : (_singleLocBg ? ' style="background:'+_singleLocBg+';"' : '');
     var _guideN = _comboPair ? '埋設シート敷設' : item.n;
     var _hasGuide = !!_findGuide(_guideN);
