@@ -3183,6 +3183,33 @@ function _btmIsoilH(dp, dph, typeKey) {
   const _refH = (t.kariTotalH != null && t.kariTotalH > 0) ? t.kariTotalH : t.totalH;
   return Math.min(dph + 0.1, Math.max(0, dp + dph - _refH));
 }
+// PFI磯子: 管上100mm〜路盤変更点（路盤の下端）の高さ
+function _btmMidH(dp, dph, typeKey) {
+  const t = TYPES[typeKey];
+  if (!t) return 0;
+  const _refH = (t.kariTotalH != null && t.kariTotalH > 0) ? t.kariTotalH : t.totalH;
+  return Math.max(0, dp + dph - _refH - _btmIsoilH(dp, dph, typeKey));
+}
+// 管上100mm〜路盤変更点 の埋戻し材（型ごとに選択。既定＝発生土）
+const _dynMidMat = (function(){ try { return JSON.parse(localStorage.getItem('order_dyn_mid') || '{}') || {}; } catch(e) { return {}; } })();
+function getMidSel(tid)   { return (_dynMidMat[tid] && _dynMidMat[tid].sel) || '発生土'; }
+function getMidLabel(tid) {
+  var m = _dynMidMat[tid] || {};
+  if (m.sel === '__free__') return (m.free || '').trim() || '埋戻し材';
+  return m.sel || '発生土';
+}
+function _midIsHassei(tid){ return getMidSel(tid) === '発生土'; }
+// 嵩増率: 再生砂は砂の係数、それ以外（発生土・改良土・フリー）は改良土の係数
+function _midBulk(tid, r){ return getMidSel(tid) === '再生砂' ? r.bulkRatioSand : r.bulkRatioSoil; }
+function updateMidMat(tid) {
+  var sel  = document.getElementById(tid + '-mid-sel');
+  var free = document.getElementById(tid + '-mid-free');
+  if (!sel) return;
+  if (free) free.style.display = sel.value === '__free__' ? 'inline-block' : 'none';
+  _dynMidMat[tid] = { sel: sel.value, free: free ? free.value : '' };
+  try { localStorage.setItem('order_dyn_mid', JSON.stringify(_dynMidMat)); } catch(e) {}
+  if (typeof _typeUpdateFns !== 'undefined' && typeof _typeUpdateFns[tid] === 'function') _typeUpdateFns[tid]();
+}
 function splitExcess(dp, dph, typeKey) {
   const t = TYPES[typeKey];
   const useIsoil = (t && t.hasImprovedSoil) || !!_dynUseIsoil[typeKey];
@@ -3419,13 +3446,15 @@ function calcNormal(prefix, typeKey) {
                   : hasExcess ? excessSandH : Math.max(0, _floor - t.totalH);  // 床付け基準（路盤変更点より下～床付け）
   // 配管体積が砂の体積を上回る場合に負の発注量にならないよう 0 で下限を切る
   let sandOrd     = Math.max(0, (sandH * w3.exW * L - pipeVol)) * r.bulkRatioSand;
+  let midOrd = 0;
   if (!_isSk && _btmIsoil()) {
     isoilOrd = Math.max(0, (_btmIsoilH(DP, DPH, typeKey) * w3.exW * L - pipeVol)) * r.bulkRatioSoil;
     sandOrd  = 0;
+    midOrd   = _btmMidH(DP, DPH, typeKey) * w3.exW * L * _midBulk(typeKey, r);
   }
 
-  return { asTon密粒, asTon粗粒, rcOrd, rmOrd, isoilOrd, sandOrd,
-           sandSoilSum: isoilOrd + sandOrd, rcRmSum: rcOrd + rmOrd,
+  return { asTon密粒, asTon粗粒, rcOrd, rmOrd, isoilOrd, sandOrd, midOrd,
+           sandSoilSum: isoilOrd + sandOrd + (_midIsHassei(typeKey) ? 0 : midOrd), rcRmSum: rcOrd + rmOrd,
            congaraVol: kg.vol, congaraTon: kg.ton, congaraRestore: kg.restore,
            _w3: w3, _W: W, _L: L };
 }
@@ -3462,6 +3491,7 @@ function calcSpecial(prefix, typeKey) {
   const _bi = _btmIsoil() && !(typeof _dynSkMode !== 'undefined' && _dynSkMode[typeKey]);
   const masSoil   = (_bi ? _btmIsoilH(masH - masDPH, masDPH, typeKey) : masSoilH) * masW * masL;
   const masSand   = _bi ? 0 : masTotalSandH * masW * masL;
+  const masMid    = _bi ? _btmMidH(masH - masDPH, masDPH, typeKey) * masW * masL : 0;
 
   // 桝ぶんを控除。控除しすぎて負の発注量にならないよう 0 で下限を切る
   // 桝係数（オペ入力）があればそれを使い、空欄なら本体と同じ係数（＝従来どおり）
@@ -3474,6 +3504,7 @@ function calcSpecial(prefix, typeKey) {
   const rmOrd    = Math.max(0, base.rmOrd  - masRM * _mcRM);
   const isoilOrd = Math.max(0, base.isoilOrd - masSoil * _mcSoil);
   const sandOrd  = Math.max(0, base.sandOrd  - masSand * _mcSand);
+  const midOrd   = Math.max(0, (base.midOrd || 0) - masMid * (_mc != null ? _mc : _midBulk(typeKey, r)));
   return {
     asTon密粒:   Math.max(0, base.asTon密粒 - masAS密粒 * r.asOrderPerM3),
     asTon粗粒:   Math.max(0, base.asTon粗粒 - masAS粗粒 * r.asOrderPerM3),
@@ -3481,7 +3512,8 @@ function calcSpecial(prefix, typeKey) {
     rmOrd,
     isoilOrd,
     sandOrd,
-    sandSoilSum: isoilOrd + sandOrd,
+    midOrd,
+    sandSoilSum: isoilOrd + sandOrd + (_midIsHassei(typeKey) ? 0 : midOrd),
     rcRmSum:     rcOrd + rmOrd,
     congaraVol: base.congaraVol, congaraTon: base.congaraTon, congaraRestore: base.congaraRestore,
     _w3: base._w3, _W: base._W, _L: base._L,
@@ -3531,13 +3563,15 @@ function calcGradient(prefix, typeKey) {
                    : gHasExcess ? gExSandH : Math.max(0, (avgDP + avgDPH) - t.totalH);  // 床付け基準
   // 配管体積が砂の体積を上回る場合に負の発注量にならないよう 0 で下限を切る
   let sandOrd      = Math.max(0, (gSandH * w3.exW * L - pipeVol)) * r.bulkRatioSand;
+  let midOrd = 0;
   if (!_isSk && _btmIsoil()) {
     isoilOrd = Math.max(0, (_btmIsoilH(avgDP, avgDPH, typeKey) * w3.exW * L - pipeVol)) * r.bulkRatioSoil;
     sandOrd  = 0;
+    midOrd   = _btmMidH(avgDP, avgDPH, typeKey) * w3.exW * L * _midBulk(typeKey, r);
   }
 
-  return { asTon密粒, asTon粗粒, rcOrd, rmOrd, isoilOrd, sandOrd,
-           sandSoilSum: isoilOrd + sandOrd, rcRmSum: rcOrd + rmOrd,
+  return { asTon密粒, asTon粗粒, rcOrd, rmOrd, isoilOrd, sandOrd, midOrd,
+           sandSoilSum: isoilOrd + sandOrd + (_midIsHassei(typeKey) ? 0 : midOrd), rcRmSum: rcOrd + rmOrd,
            congaraVol: kg.vol, congaraTon: kg.ton, congaraRestore: kg.restore,
            _w3: w3, _W: W, _L: L };
 }
@@ -3576,6 +3610,7 @@ function calcGradientSpecial(prefix, typeKey) {
   const _bi = _btmIsoil() && !(typeof _dynSkMode !== 'undefined' && _dynSkMode[typeKey]);
   const masSoil   = (_bi ? _btmIsoilH(masH - ksDPH, ksDPH, typeKey) : ksSoilH) * masW * masL;
   const masSand   = _bi ? 0 : ksTotalSandH   * masW * masL;
+  const masMid    = _bi ? _btmMidH(masH - ksDPH, ksDPH, typeKey) * masW * masL : 0;
 
   // 桝ぶんを控除。控除しすぎて負の発注量にならないよう 0 で下限を切る
   // 桝係数（オペ入力）があればそれを使い、空欄なら本体と同じ係数（＝従来どおり）
@@ -3588,6 +3623,7 @@ function calcGradientSpecial(prefix, typeKey) {
   const rmOrd    = Math.max(0, base.rmOrd - masRM * _mcRM);
   const isoilOrd = Math.max(0, base.isoilOrd - masSoil * _mcSoil);
   const sandOrd  = Math.max(0, base.sandOrd  - masSand * _mcSand);
+  const midOrd   = Math.max(0, (base.midOrd || 0) - masMid * (_mc != null ? _mc : _midBulk(typeKey, r)));
   return {
     asTon密粒:   Math.max(0, base.asTon密粒 - masAS密粒 * r.asOrderPerM3),
     asTon粗粒:   Math.max(0, base.asTon粗粒 - masAS粗粒 * r.asOrderPerM3),
@@ -3595,7 +3631,8 @@ function calcGradientSpecial(prefix, typeKey) {
     rmOrd,
     isoilOrd,
     sandOrd,
-    sandSoilSum: isoilOrd + sandOrd,
+    midOrd,
+    sandSoilSum: isoilOrd + sandOrd + (_midIsHassei(typeKey) ? 0 : midOrd),
     congaraVol: base.congaraVol, congaraTon: base.congaraTon, congaraRestore: base.congaraRestore,
     _w3: base._w3,
     rcRmSum:     rcOrd + rmOrd,
@@ -3914,7 +3951,7 @@ function renderChips(containerId, result, typeKey) {
   if (_isHonFreeChip) html += '<div style="flex-basis:100%;font-size:13px;font-weight:700;color:var(--orange);padding:4px 2px 2px;margin-top:2px;">再生砂・改良土</div>';
   if (_btmIsoil()) {
     html += chip(getIsoilLabel(typeKey) + '（管上100mmまで）', fmt(result.isoilOrd), 'm³');
-    html += chip('発生土（路盤変更点まで）', '発注なし', '');
+    html += chip(getMidLabel(typeKey) + '（管上100mm〜路盤下端）' + (_midIsHassei(typeKey) ? '・発注なし' : ''), fmt(result.midOrd || 0), 'm³');
   } else {
   if (t.hasImprovedSoil || !!_dynUseIsoil[typeKey]) html += chip(getIsoilLabel(typeKey), fmt(result.isoilOrd), 'm³');
   html += chip('再生砂', fmt(result.sandOrd), 'm³');
@@ -3951,7 +3988,7 @@ function chipCn(label, val, unit) {
 // 合計集計
 // =====================================================================
 function sumResults(arr) {
-  const out = { asTon密粒:0, asTon粗粒:0, rcOrd:0, rmOrd:0, isoilOrd:0, sandOrd:0, sandSoilSum:0, rcRmSum:0,
+  const out = { asTon密粒:0, asTon粗粒:0, rcOrd:0, rmOrd:0, isoilOrd:0, sandOrd:0, midOrd:0, sandSoilSum:0, rcRmSum:0,
                 totalW:0, totalL:0 };
   for (const r of arr) {
     if (!r) continue;
@@ -3961,6 +3998,7 @@ function sumResults(arr) {
     out.rmOrd        += r.rmOrd        || 0;
     out.isoilOrd     += r.isoilOrd     || 0;
     out.sandOrd      += r.sandOrd      || 0;
+    out.midOrd       += r.midOrd       || 0;
     out.sandSoilSum  += r.sandSoilSum  || 0;
     out.rcRmSum      += r.rcRmSum      || 0;
     out.totalW       += r._W           || 0;
@@ -4065,6 +4103,11 @@ function _matsOf(tid, r){
   try { if (typeof getIsoilLabel === 'function') isoilName = getIsoilLabel(tid) || '改良土'; } catch(e) {}
   push(isoilName, r.isoilOrd || 0, 'm³');
   push('再生砂',   r.sandOrd  || 0, 'm³');
+  if (r.midOrd > 0) {
+    var _midName = '発生土';
+    try { _midName = getMidLabel(tid); } catch(e) {}
+    push(_midName === '発生土' ? '発生土（流用・発注なし）' : _midName, r.midOrd, 'm³');
+  }
   push('コンガラ（廃材）', r.congaraVol || 0, 'm³');
   return out;
 }
@@ -8374,7 +8417,7 @@ function buildDynamicTypeHTML(siteId, siteName, t) {
         style="width:22px;height:22px;cursor:${t.hasImprovedSoil?'default':'pointer'};accent-color:#eab308;flex-shrink:0;">
       <label for="${tid}-isoil-toggle" style="font-size:19px;font-weight:800;color:rgba(234,179,8,1);cursor:${t.hasImprovedSoil?'default':'pointer'};line-height:1.4;letter-spacing:0.3px;">
         ${_btmIsoil()
-          ? '🔁 PFI磯子ルール：管上100mmまで＝<span id="' + tid + '-isoil-label-disp">改良土</span>／そこから路盤変更点まで＝発生土（発注なし）'
+          ? '🔁 PFI磯子ルール：管上100mmまで＝<span id="' + tid + '-isoil-label-disp">改良土</span>／そこから路盤変更点まで＝下で選ぶ埋戻し材（既定：発生土）'
           : '🔁 改良土ルール：管上100mm→路盤変更点＝<span id="' + tid + '-isoil-label-disp">改良土</span>／それ以下＝再生砂（小田原は砂）'}
         ${t.hasImprovedSoil ? '<span style="font-weight:400;color:var(--text3);font-size:14px;">（常時有効）</span>' : ''}
       </label>
@@ -8391,6 +8434,18 @@ function buildDynamicTypeHTML(siteId, siteName, t) {
         style="display:none;background:var(--surface2);border:1px solid rgba(234,179,8,0.45);border-radius:6px;color:var(--text);padding:5px 8px;font-size:15px;width:110px;"
         oninput="updateIsoilLabel('${tid}')">
     </div>
+    ${_btmIsoil() ? (function(){
+      var _ms = getMidSel(tid), _mf = (_dynMidMat[tid] && _dynMidMat[tid].free) || '';
+      var _o = function(v, l){ return '<option value="' + v + '"' + (_ms === v ? ' selected' : '') + '>' + l + '</option>'; };
+      return '<div style="display:flex;align-items:center;gap:6px;margin-top:2px;flex-wrap:wrap;">'
+        + '<span style="font-size:13px;color:var(--text3);white-space:nowrap;">管上100mm〜路盤下端：</span>'
+        + '<select id="' + tid + '-mid-sel" onchange="updateMidMat(\'' + tid + '\')" style="background:var(--surface2);border:1px solid rgba(234,179,8,0.45);border-radius:6px;color:var(--text);padding:5px 8px;font-size:15px;cursor:pointer;">'
+        + _o('発生土','発生土（発注なし）') + _o('再生砂','再生砂') + _o('改良土','改良土') + _o('__free__','フリー入力')
+        + '</select>'
+        + '<input type="text" id="' + tid + '-mid-free" placeholder="材料名" value="' + String(_mf).replace(/[&<>"']/g, function(c){ return '&#' + c.charCodeAt(0) + ';'; }) + '" oninput="updateMidMat(\'' + tid + '\')"'
+        + ' style="display:' + (_ms === '__free__' ? 'inline-block' : 'none') + ';background:var(--surface2);border:1px solid rgba(234,179,8,0.45);border-radius:6px;color:var(--text);padding:5px 8px;font-size:15px;width:110px;">'
+        + '</div>';
+    })() : ''}
   </div>
 
   <!-- 路盤クイック参照バナー（スクロール不要で確認できる固定バー） -->
@@ -9577,7 +9632,10 @@ function renderDynTotal(tid, typeConf) {
     html += add(`${getModeRcLabel(_effT2, tid, _effRcS)}合計`, s.rcOrd, 'm³', 'var(--green)');
   }
   if (_effRmH > 0 && _honFrbDisp.length === 0) html += add('RC + RM 合計', s.rcRmSum, 'm³', 'var(--green)');
-  if (_btmIsoil()) html += add(getIsoilLabel(tid) + '（管上100mmまで）', s.isoilOrd, 'm³', 'rgba(234,179,8,0.95)');
+  if (_btmIsoil()) {
+    html += add(getIsoilLabel(tid) + '（管上100mmまで）', s.isoilOrd, 'm³', 'rgba(234,179,8,0.95)');
+    html += add(getMidLabel(tid) + '（管上100mm〜路盤下端）' + (_midIsHassei(tid) ? '・発注なし' : ''), s.midOrd, 'm³', 'rgba(234,179,8,0.75)');
+  }
   else { const _isoilLbl3 = ((_effT2 && _effT2.hasImprovedSoil) || !!_dynUseIsoil[tid]) ? getIsoilLabel(tid) : '改良土';
     if (_effT2.hasImprovedSoil || !!_dynUseIsoil[tid]) html += add(_isoilLbl3, s.isoilOrd, 'm³', 'rgba(234,179,8,0.95)');
     html += add('再生砂', s.sandOrd, 'm³', 'var(--orange)');
@@ -9794,6 +9852,8 @@ function _buildDynRecord(tid, typeKey) {
     rcRmSum:    +s.rcRmSum.toFixed(6),
     isoilOrd:   +s.isoilOrd.toFixed(6),
     sandOrd:    +s.sandOrd.toFixed(6),
+    midOrd:     +(s.midOrd || 0).toFixed(6),
+    midMat:     _btmIsoil() ? getMidLabel(tid) : '',
     sandSoilSum:+s.sandSoilSum.toFixed(6),
     // ── 廃材量（作業日報の搬出参考値に使用）──
     wasteAsTon:    +((_w.asWasteTon || 0)).toFixed(4),
@@ -11698,7 +11758,6 @@ function exportCSVData(h, filename) {
       (t?.rmH||0) > 0 ? r.rmOrd : '',
       r.rcOrd,
       (t?.rmH||0) > 0 ? r.rcRmSum : r.rcOrd,
-      r.isoilOrd,
       r.isoilOrd || 0,
       r.sandOrd,
       r.sandSoilSum,
