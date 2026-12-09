@@ -3198,7 +3198,9 @@ function splitExcess(dp, dph, typeKey) {
   const _refH = (t.kariTotalH != null && t.kariTotalH > 0) ? t.kariTotalH : t.totalH;
   const excess = Math.max(0, floor - _refH);
   if (excess <= 0) return { excessSandH: 0, soilH: 0 };
-  const excessSandH = dph + 0.1;  // 砂は管上100mm固定
+  // 砂は管上100mmまで。ただし路盤変更点（路盤の下端）より上には入れない。
+  // 管上100mmが路盤内に食い込む浅い箇所で、砂と路盤を二重に数えないため。
+  const excessSandH = Math.min(excess, dph + 0.1);
   const soilH       = Math.max(0, excess - excessSandH);
   return { excessSandH, soilH };
 }
@@ -3557,7 +3559,10 @@ function calcGradientSpecial(prefix, typeKey) {
   const asTotal  = asH密粒 + asH粗粒;
   const rcH      = t.rcH;
   const rmH      = t.rmH;
-  const ksDPH = (getNum(`${prefix}-DPH1`) + getNum(`${prefix}-DPH2`)) / 2 || getNum(`${prefix}-DPH1`);
+  // 終点の管下Hが空欄なら起点と同じ値とみなす（calcGradient と同じ扱い）。
+  // 空欄を 0 として平均すると管下Hが半分になり、砂/改良土の控除がずれるため。
+  const _ksDPH1 = getNum(`${prefix}-DPH1`);
+  const ksDPH = (_ksDPH1 + (getNum(`${prefix}-DPH2`) || _ksDPH1)) / 2;
   const { excessSandH: ksExSandH, soilH: ksSoilH } = splitExcess(masH - ksDPH, ksDPH, typeKey);
   const ksHasExcess  = ksExSandH > 0;
   const ksTotalSandH = ksHasExcess
@@ -3927,7 +3932,8 @@ function renderChips(containerId, result, typeKey) {
       const _asReTon = _asReVol * AS_ORDER_PER_M3;   // 新規に打つASなので発注係数（5cm=0.123t/㎡）
       html += '<div style="flex-basis:100%;font-size:13px;font-weight:700;color:#10b981;padding:4px 2px 2px;margin-top:4px;">🔵 掘削影響範囲AS再舗装</div>';
       html += chip('AS再舗装量（密粒）', fmt(_asReTon), 't');
-      html += chip('AS撤去廃材', fmt(_asReTon), 't');
+      // 撤去する既設ASは実体積の重さ（密度2.35×嵩増1.15）。発注係数2.46ではない
+      html += chip('AS撤去廃材', fmt(_asReVol * AS_DENSITY * WASTE_AS_BULK), 't');
     }
   }
   el.innerHTML = html;
@@ -9364,16 +9370,22 @@ function renderDynTotal(tid, typeConf) {
 
   const patterns = [`${tid}n`, `${tid}ns`, `${tid}k`, `${tid}ks`];
   const totalWL = results.filter(Boolean).reduce((acc, r) => acc + ((r._W||0)*(r._L||0)), 0);
-  let totalKariW=0, totalKariL=0, totalGenW=0, totalGenL=0;
+  let totalKariW=0, totalKariL=0, totalGenW=0, totalGenL=0, genWL=0;
   results.forEach((r, i) => {
     if (r) { totalKariW += r._W||0; totalKariL += r._L||0; }
-    totalGenW += parseFloat(document.getElementById(`${patterns[i]}-genW`)?.value) || 0;
-    totalGenL += parseFloat(document.getElementById(`${patterns[i]}-genL`)?.value) || 0;
+    const _gW = parseFloat(document.getElementById(`${patterns[i]}-genW`)?.value) || 0;
+    const _gL = parseFloat(document.getElementById(`${patterns[i]}-genL`)?.value) || 0;
+    totalGenW += _gW; totalGenL += _gL;
+    genWL += _gW * _gL;   // 現況廃材面積はパターンごとに W×L を出して足す
   });
+  // 現況廃材を入れたパターンが1つだけなら「W×L」で表示、複数なら面積の合計で表示
+  const _genPatCnt = patterns.filter(p =>
+    (parseFloat(document.getElementById(`${p}-genW`)?.value) || 0) > 0 &&
+    (parseFloat(document.getElementById(`${p}-genL`)?.value) || 0) > 0).length;
 
   const t = typeConf;
   // ② 面積差分で仮復旧廃材WLを計算（W同一でもL差で正しく算出）
-  const genWL        = totalGenW * totalGenL;
+  //   （以前は ΣW×ΣL で掛けていたため、2パターン以上に現況廃材を入れると面積が過大になっていた）
   const kariHaibanWL = Math.max(0, totalWL - genWL);   // 仮復旧廃材面積 = パターンWL - 現況廃材WL
 
   // 廃材量：仮復旧廃材はkariHaibanWL、現況廃材はgenWLでそれぞれ計算
@@ -9588,7 +9600,7 @@ function renderDynTotal(tid, typeConf) {
     // 現況廃材: genWL>0（ユーザー入力）または _honWasteArea>0（kariRb なし hon モード）
     if (_honWasteArea > 0.0001 && (honAsWaste + honRcRmWaste) > 0.00001) {
       const _honWlLabel = genWL > 0.0001
-        ? `${fmt(totalGenW)}×${fmt(totalGenL)}=${fmt(genWL)}㎡`
+        ? (_genPatCnt === 1 ? `${fmt(totalGenW)}×${fmt(totalGenL)}=${fmt(genWL)}㎡` : `${fmt(genWL)}㎡`)
         : `${fmt(_honWasteArea)}㎡`;
       html += sep(`🗑️ 路盤廃材（現況・本復旧）　${_honWlLabel}`, 'rgba(124,58,237,0.75)');
       if ((_kariT.genkyoAsH||0)>0) html += add(`廃材AS（現況 ${Math.round((_kariT.genkyoAsH||0)*1000)}mm）`, honAsWaste, 't', 'rgba(249,115,22,0.85)');
@@ -9672,7 +9684,7 @@ function renderDynTotal(tid, typeConf) {
     const totalAsReTon = totalAsReVol * AS_ORDER_PER_M3;   // 新規AS → 発注係数
     html += sep('🔵 掘削影響範囲AS再舗装・撤去', 'rgba(16,185,129,0.75)');
     html += add('AS再舗装量（密粒度）', totalAsReTon, 't', '#34d399');
-    html += add('AS撤去廃材 重量', totalAsReTon, 't', '#6ee7b7');
+    html += add('AS撤去廃材 重量', totalAsReVol * AS_DENSITY * WASTE_AS_BULK, 't', '#6ee7b7');   // 廃材は密度×嵩増
   }
 
   el.innerHTML = html;
