@@ -3496,8 +3496,14 @@ function _fxAsNote(typeKey, r) {
     src = (_dC || _bC) ? '型プリセット AS密度 ' + _fxN(_d != null ? _d : 2.35) + ' × 嵩増率 ' + _fxN(_b != null ? _b : 1.25)
                        : '既定 0.123t/㎡（厚5cm）÷ 0.05m';
   }
-  if (r.winterAS && r.winterAS !== 1) src += ' × 冬季係数 ' + _fxN(r.winterAS) + '（オペ入力）';
-  return 'AS係数 ' + _fxN(r.asOrderPerM3) + 't/m³ = ' + src;
+  var w = (r.winterAS && r.winterAS !== 1) ? r.winterAS : 1;
+  return 'AS係数 ' + _fxN(r.asOrderPerM3 / w) + 't/m³ = ' + src
+    + (w !== 1 ? '　／　冬季補正 ' + _fxN(w) + ' … オペ入力（期間で使う係数）' : '');
+}
+// 式に書く AS 係数。冬季補正はまとめず「2.46t/m³ × 冬季1.25」と分けて書く
+function _fxAsCoefTxt(r) {
+  var w = (r.winterAS && r.winterAS !== 1) ? r.winterAS : 1;
+  return _fxN(r.asOrderPerM3 / w) + 't/m³' + (w !== 1 ? ' × 冬季' + _fxN(w) : '');
 }
 function _fxTypeName(typeKey) {
   var t = TYPES[typeKey] || {};
@@ -3533,9 +3539,9 @@ function _fxBuildBody(o) {
   var kgTxt  = function(v){ return v > 0 ? ' + L型復旧なし ' + fmt(v) : ''; };
 
   var asCoef = _fxAsNote(tk, r);
-  fx.asTon密粒 = { f: 'AS厚 ' + _fxN(o.asH1) + 'm × AS幅 ' + _fxN(w3.asW) + 'm × ' + L_ + ' × ' + _fxN(r.asOrderPerM3) + 't/m³' + kgTxt(kg.addAs密粒) + ' = ' + fmt(res.asTon密粒) + 't',
+  fx.asTon密粒 = { f: 'AS厚 ' + _fxN(o.asH1) + 'm × AS幅 ' + _fxN(w3.asW) + 'm × ' + L_ + ' × ' + _fxAsCoefTxt(r) + kgTxt(kg.addAs密粒) + ' = ' + fmt(res.asTon密粒) + 't',
     notes: [asCoef, layerSrc, stepNote, kgNote(kg.addAs密粒)] };
-  fx.asTon粗粒 = { f: 'AS厚 ' + _fxN(o.asH2) + 'm × AS幅 ' + _fxN(w3.asW) + 'm × ' + L_ + ' × ' + _fxN(r.asOrderPerM3) + 't/m³' + kgTxt(kg.addAs粗粒) + ' = ' + fmt(res.asTon粗粒) + 't',
+  fx.asTon粗粒 = { f: 'AS厚 ' + _fxN(o.asH2) + 'm × AS幅 ' + _fxN(w3.asW) + 'm × ' + L_ + ' × ' + _fxAsCoefTxt(r) + kgTxt(kg.addAs粗粒) + ' = ' + fmt(res.asTon粗粒) + 't',
     notes: [asCoef, layerSrc, stepNote, kgNote(kg.addAs粗粒)] };
   fx.rcOrd = { f: 'RC厚 ' + _fxN(t.rcH) + 'm × 路盤幅 ' + _fxN(w3.rbW) + 'm × ' + L_ + ' × ' + _fxN(r.bulkRatioRC) + kgTxt(kg.addRc) + ' = ' + fmt(res.rcOrd) + 'm³',
     notes: [_fxRatioNote(tk, r, 'rc'), layerSrc, stepNote, kgNote(kg.addRc)] };
@@ -3597,11 +3603,11 @@ function _fxBuildMas(base, res, o) {
   var line = function(key, name, vol, coef, unit) {
     var h = (mw * ml) > 0 ? vol / (mw * ml) : 0;
     var b = bfx[key];
-    fx[key] = { f: '本体 ' + fmt(base[key] || 0) + ' − （' + name + ' ' + _fxN(h) + 'm × ' + masWL + ' × ' + _fxN(coef) + '）= ' + fmt(res[key]) + unit,
+    fx[key] = { f: '本体 ' + fmt(base[key] || 0) + ' − （' + name + ' ' + _fxN(h) + 'm × ' + masWL + ' × ' + (typeof coef === 'string' ? coef : _fxN(coef)) + '）= ' + fmt(res[key]) + unit,
       notes: [b ? '本体: ' + b.f : '', coefNote, '桝ぶんを差し引く（0未満は0）'].concat(b && b.notes ? b.notes.filter(Boolean).slice(0, 3) : []) };
   };
-  line('asTon密粒', 'AS厚', o.masAS1, r.asOrderPerM3, 't');
-  line('asTon粗粒', 'AS厚', o.masAS2, r.asOrderPerM3, 't');
+  line('asTon密粒', 'AS厚', o.masAS1, _fxAsCoefTxt(r), 't');
+  line('asTon粗粒', 'AS厚', o.masAS2, _fxAsCoefTxt(r), 't');
   line('rcOrd', 'RC厚', o.masRC, mc != null ? mc : r.bulkRatioRC, 'm³');
   line('rmOrd', 'RM厚', o.masRM, mc != null ? mc : r.bulkRatioRM, 'm³');
   line('isoilOrd', getIsoilLabel(tk) + 'H', o.masSoil, mc != null ? mc : r.bulkRatioSoil, 'm³');
@@ -4376,32 +4382,36 @@ function _matsOf(tid, r){
   try { conf = TYPES[tid]; } catch(e) {}
   conf = conf || {};
   var out = [];
-  var push = function(name, val, unit){ if (val > 0) out.push({ name: name, val: val, unit: unit }); };
+  var fxs = r._fx || {};
+  var push = function(name, val, unit, fx){ if (val > 0) out.push({ name: name, val: val, unit: unit, fx: fx || null }); };
 
   var sp = _asLayerSplit(conf, tid);
-  var spread = function(layers, total, fallback){
+  var spread = function(layers, total, fallback, fx){
     if (!(total > 0)) return;
-    if (!layers.length) { push(fallback, total, 't'); return; }
+    if (!layers.length) { push(fallback, total, 't', fx); return; }
     var sumT = layers.reduce(function(a, x){ return a + x.t; }, 0);
-    if (!(sumT > 0)) { push(layers[0].name, total, 't'); return; }
-    layers.forEach(function(x){ push(x.name, total * (x.t / sumT), 't'); });
+    if (!(sumT > 0) || layers.length === 1) { push(layers[0].name, total, 't', fx); return; }
+    layers.forEach(function(x){
+      var v = total * (x.t / sumT);
+      push(x.name, v, 't', fx ? { f: fmt(total) + 't × 層厚 ' + x.t + 'mm ÷ ' + sumT + 'mm = ' + fmt(v) + 't（' + fx.f + '）', notes: fx.notes } : null);
+    });
   };
-  spread(sp.surf,  r.asTon密粒 || 0, '再生密粒度AS混合物');
-  spread(sp.other, r.asTon粗粒 || 0, '再生粗粒度AS混合物');
+  spread(sp.surf,  r.asTon密粒 || 0, '再生密粒度AS混合物', fxs.asTon密粒);
+  spread(sp.other, r.asTon粗粒 || 0, '再生粗粒度AS混合物', fxs.asTon粗粒);
 
-  push(_rbLayerName(conf, true),  r.rmOrd || 0, 'm³');
-  push(_rbLayerName(conf, false), r.rcOrd || 0, 'm³');
+  push(_rbLayerName(conf, true),  r.rmOrd || 0, 'm³', fxs.rmOrd);
+  push(_rbLayerName(conf, false), r.rcOrd || 0, 'm³', fxs.rcOrd);
 
   var isoilName = '改良土';
   try { if (typeof getIsoilLabel === 'function') isoilName = getIsoilLabel(tid) || '改良土'; } catch(e) {}
-  push(isoilName, r.isoilOrd || 0, 'm³');
-  push('再生砂',   r.sandOrd  || 0, 'm³');
+  push(isoilName, r.isoilOrd || 0, 'm³', fxs.isoilOrd);
+  push('再生砂',   r.sandOrd  || 0, 'm³', fxs.sandOrd);
   if (r.midOrd > 0) {
     var _midName = '発生土';
     try { _midName = getMidLabel(tid); } catch(e) {}
-    push(_midName === '発生土' ? '発生土（流用・発注なし）' : _midName, r.midOrd, 'm³');
+    push(_midName === '発生土' ? '発生土（流用・発注なし）' : _midName, r.midOrd, 'm³', fxs.midOrd);
   }
-  push('コンガラ（廃材）', r.congaraVol || 0, 'm³');
+  push('コンガラ（廃材）', r.congaraVol || 0, 'm³', { f: 'W × L × 厚（既設CN撤去 LO・L型壊し 欄）= ' + fmt(r.congaraVol || 0) + 'm³' });
   return out;
 }
 function _allTypeTids(){
@@ -4458,9 +4468,14 @@ function renderAllTypesSummary(){
       });
       // 材料名ごとに合計（型ごとに材料名が違っても自動で列が増える）
       mats.forEach(function(m){
-        if (!sum[m.name]) sum[m.name] = { val: 0, unit: m.unit, parts: [] };
+        if (!sum[m.name]) sum[m.name] = { val: 0, unit: m.unit, parts: [], lines: [], notes: [] };
+        var _who = label + '・' + (_ALL_PAT_LABEL[pat] || pat) + (hEl && hEl.value ? '（' + hEl.value + '）' : '');
         sum[m.name].val += m.val;
-        sum[m.name].parts.push(label + '・' + (_ALL_PAT_LABEL[pat] || pat) + (hEl && hEl.value ? '（' + hEl.value + '）' : '') + ' ' + m.val.toFixed(3));
+        sum[m.name].parts.push(_who + ' ' + m.val.toFixed(3));
+        if (m.fx) {
+          sum[m.name].lines.push(_who + ': ' + m.fx.f);
+          (m.fx.notes || []).forEach(function(n){ if (n && sum[m.name].notes.indexOf(n) < 0) sum[m.name].notes.push(n); });
+        }
       });
     });
   });
@@ -4528,8 +4543,9 @@ function renderAllTypesSummary(){
           + '<div style="color:var(--text2);font-size:13px;margin-bottom:3px;">' + esc(n) + _FX_BTN + '</div>'
           + '<div style="font-family:var(--mono);font-size:21px;font-weight:700;color:' + _matColor(n) + ';">'
           + v.toFixed(3) + ' <span style="font-size:13px;">' + unitOf(n) + '</span></div>'
-          + _fxBox({ f: (sum[n].parts || []).join(' + ') + ' = ' + v.toFixed(3) + unitOf(n),
-                     notes: ['各カードの値は、その型タブのパターンカードのⓘで式を確認できます', 'AS は層の厚み比で按分した値'] })
+          + _fxBox((sum[n].lines.length === 1 && sum[n].parts.length === 1)
+              ? { f: sum[n].lines[0], notes: sum[n].notes }
+              : { f: (sum[n].parts || []).join(' + ') + ' = ' + v.toFixed(3) + unitOf(n), lines: sum[n].lines, notes: sum[n].notes })
           + '</div>';
       }).join('')
     + '</div>';
