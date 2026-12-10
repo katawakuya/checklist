@@ -436,6 +436,34 @@ function forceReload(){
   .rchip .rc-val { font-family: var(--mono); font-size:20px; font-weight: 700; color: var(--green); }
   .rchip .rc-unit { font-size:13px; color: var(--text3); }
 
+  /* 計算式（ⓘ） */
+  .fx-btn {
+    display:inline-flex; align-items:center; justify-content:center;
+    margin-left:6px; width:24px; height:24px; padding:0; vertical-align:middle;
+    border:1px solid rgba(79,142,247,.55); background:rgba(79,142,247,.12); color:var(--accent);
+    border-radius:50%; font-size:14px; line-height:1; cursor:pointer; font-family:var(--sans);
+  }
+  .has-fx { cursor:pointer; -webkit-tap-highlight-color: rgba(79,142,247,.15); }
+  .has-fx.fx-open .fx-btn, body.fx-all .has-fx .fx-btn { background:var(--accent); color:#fff; }
+  .fx-box {
+    display:none; margin-top:8px; padding:8px 10px; border-radius:6px; cursor:auto;
+    background:rgba(79,142,247,.08); border:1px dashed rgba(79,142,247,.45);
+    font-size:13px; line-height:1.6; color:var(--text2); text-align:left;
+    white-space:normal; overflow-wrap:anywhere; user-select:text; -webkit-user-select:text;
+  }
+  .fx-box .fx-f { font-family:var(--mono); font-size:14px; font-weight:600; color:var(--text); }
+  .fx-box .fx-n { font-size:12.5px; color:var(--text3); }
+  .has-fx.fx-open .fx-box, body.fx-all .has-fx .fx-box { display:block; }
+  .rchip.fx-open, body.fx-all .rchip.has-fx { flex-basis:100%; }
+  .summary-item.fx-open, body.fx-all .summary-item.has-fx { grid-column:1/-1; }
+  .fx-all-bar {
+    display:flex; align-items:center; gap:10px; margin:6px 0; padding:8px 12px;
+    background:rgba(79,142,247,.07); border:1px solid rgba(79,142,247,.3); border-radius:8px;
+    font-size:15px; cursor:pointer; user-select:none;
+  }
+  .fx-all-bar input { width:20px; height:20px; accent-color:var(--accent); flex-shrink:0; }
+  .fx-all-bar small { color:var(--text3); font-size:12.5px; }
+
   /* EMPTY STATE */
   .empty-state {
     text-align: center; padding: 40px;
@@ -745,6 +773,12 @@ body{padding-bottom:env(safe-area-inset-bottom)}
       animation:pulse-guide 2s ease-in-out infinite;
     ">現場を選ぶと路盤構成に合わせた型タブが表示されます</div>
   </div>
+
+  <!-- 計算式をすべて表示（PCでの検算用）。項目ごとはⓘをタップ -->
+  <label class="fx-all-bar">
+    <input type="checkbox" id="fxAllToggle" onchange="setFxAll(this.checked)">
+    <span>🧮 計算式をすべて表示<br><small>各項目のⓘをタップすると、その項目だけ式が開きます</small></span>
+  </label>
 
   <!-- フリー入力（マスタ未登録・突発の箇所）。チェックリストと共通 -->
   <button type="button" onclick="openOrderFreeMode()" style="width:100%;margin:6px 0;background:rgba(217,119,6,.1);border:1.5px dashed #d97706;color:#f59e0b;border-radius:8px;padding:8px 10px;font-size:15px;font-weight:700;cursor:pointer;font-family:var(--sans);">✏ フリー入力で箇所をつくる（マスタ未登録・突発の箇所）</button>
@@ -3406,6 +3440,216 @@ function calcKongara(prefix, typeKey, r) {
   return res;
 }
 
+// =====================================================================
+// 計算式の表示（ⓘ）
+//   各計算関数は数値の計算はそのままに、表示用の式（_fx）を横に添える。
+//   _fx は列挙されないプロパティにするので、保存・集計には一切まざらない。
+//   表示: 項目をタップすると式と代入値、値の出どころ（現場ルール・係数の設定元）が開く。
+//         シート上部の「計算式をすべて表示」で全項目を一度に開ける（PCの検算用）。
+// =====================================================================
+function _fxN(v, d) {
+  if (v == null || isNaN(v)) return '―';
+  var s = (+v).toFixed(d == null ? 3 : d);
+  if (s.indexOf('.') >= 0) s = s.replace(/0+$/, '').replace(/\.$/, '');
+  return s;
+}
+function _fxEsc(s) {
+  return String(s == null ? '' : s).replace(/[&<>"']/g, function(c){
+    return { '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' }[c];
+  });
+}
+function _fxAttach(obj, fx) {
+  if (obj && fx) { try { Object.defineProperty(obj, '_fx', { value: fx, enumerable: false, configurable: true }); } catch(e) {} }
+  return obj;
+}
+// 嵩増率の出どころ
+function _fxRatioSrc(typeKey, opKey, brKey) {
+  try {
+    var op = _opCoef(typeKey);
+    var br = (TYPES[typeKey] && TYPES[typeKey].bulkRatios) || {};
+    if (op[opKey] != null && op[opKey] > 0)
+      return op.cond ? 'オペ入力（掘削床「' + _opCondLabel(op.cond) + '」）' : 'オペ入力（当日の係数）';
+    if (br[brKey] != null) return '型プリセットの設定';
+  } catch(e) {}
+  return '既定値';
+}
+var _FX_RATIO = {
+  rc:   ['bulkRatioRC',   '嵩増率RC'],
+  rm:   ['bulkRatioRM',   '嵩増率RM'],
+  sand: ['bulkRatioSand', '嵩増率（再生砂）'],
+  soil: ['bulkRatioSoil', '嵩増率（改良土）']
+};
+function _fxRatioNote(typeKey, r, k) {
+  var d = _FX_RATIO[k];
+  return d[1] + ' ' + _fxN(r[d[0]]) + ' … ' + _fxRatioSrc(typeKey, k, d[0]);
+}
+// AS発注係数（t/m³）の出どころ
+function _fxAsNote(typeKey, r) {
+  var br = (TYPES[typeKey] && TYPES[typeKey].bulkRatios) || {};
+  var src;
+  if (br.asRate50 != null && br.asRate50 > 0) src = '型プリセット ' + _fxN(br.asRate50) + 't/㎡（厚5cm）÷ 0.05m';
+  else {
+    var _d = br.asDensity, _b = br.bulkRatioAS;
+    var _dC = (_d != null && Math.abs(_d - 2.35) > 1e-9), _bC = (_b != null && Math.abs(_b - 1.25) > 1e-9);
+    src = (_dC || _bC) ? '型プリセット AS密度 ' + _fxN(_d != null ? _d : 2.35) + ' × 嵩増率 ' + _fxN(_b != null ? _b : 1.25)
+                       : '既定 0.123t/㎡（厚5cm）÷ 0.05m';
+  }
+  if (r.winterAS && r.winterAS !== 1) src += ' × 冬季係数 ' + _fxN(r.winterAS) + '（オペ入力）';
+  return 'AS係数 ' + _fxN(r.asOrderPerM3) + 't/m³ = ' + src;
+}
+function _fxTypeName(typeKey) {
+  var t = TYPES[typeKey] || {};
+  var mode = (typeof _dynCalcModes !== 'undefined' && _dynCalcModes[typeKey]) || 'kari';
+  return '型「' + (t.label || _opKey(typeKey)) + '」の' + (mode === 'hon' ? '本復旧' : '仮復旧') + '路盤構成';
+}
+// 現場ルール（埋戻し）の出どころ
+function _fxRuleSrc() {
+  try {
+    var ru = _orderSiteRules();
+    return ((ru._master || []).indexOf('backfill') >= 0) ? '現場マスタの現場ルール' : '現場名からの既定ルール';
+  } catch(e) { return '現場ルール'; }
+}
+function _fxMidNote(typeKey) {
+  var sel = getMidSel(typeKey);
+  return '管上100mm〜路盤下端の材料: ' + getMidLabel(typeKey)
+    + (sel === '発生土' ? '（既定・流用なので発注なし）' : '（この型で選択）');
+}
+
+// 通常・勾配の本体ぶんの式をまとめて作る
+function _fxBuildBody(o) {
+  var t = o.t, r = o.r, L = o.L, w3 = o.w3, kg = o.kg, res = o.res, tk = o.typeKey;
+  var fx = {};
+  var L_ = 'L ' + _fxN(L) + 'm';
+  var refH = (t.kariTotalH != null && t.kariTotalH > 0) ? t.kariTotalH : t.totalH;
+  var layerSrc = '層厚は ' + _fxTypeName(tk);
+  var stepNote = w3.stepped ? '幅は本復旧の段々断面（AS幅・路盤幅）の入力値。空欄の欄は掘削幅W' : '';
+  var floorNote = o.isSk ? '試掘: DP ' + _fxN(o.DP) + 'm ＝ 掘削深さ（配管なし）'
+    : '床付け ' + _fxN(o.floor) + 'm = ' + o.dpTxt + ' + 管下H ' + _fxN(o.DPH) + 'm';
+  var pipeTxt = o.pipeVol > 0 ? ' − 配管体積 ' + _fxN(o.pipeVol) + 'm³' : '';
+  var pipeNote = o.pipeVol > 0 ? '配管体積 = Σ（管の断面積 × 延長 × 本数）※直管のみ' : '';
+  var kgNote = function(v){ return v > 0 ? 'L型・LOを復旧しないぶんの加算 ' + fmt(v) + '（コンガラ欄）' : ''; };
+  var kgTxt  = function(v){ return v > 0 ? ' + L型復旧なし ' + fmt(v) : ''; };
+
+  var asCoef = _fxAsNote(tk, r);
+  fx.asTon密粒 = { f: 'AS厚 ' + _fxN(o.asH1) + 'm × AS幅 ' + _fxN(w3.asW) + 'm × ' + L_ + ' × ' + _fxN(r.asOrderPerM3) + 't/m³' + kgTxt(kg.addAs密粒) + ' = ' + fmt(res.asTon密粒) + 't',
+    notes: [asCoef, layerSrc, stepNote, kgNote(kg.addAs密粒)] };
+  fx.asTon粗粒 = { f: 'AS厚 ' + _fxN(o.asH2) + 'm × AS幅 ' + _fxN(w3.asW) + 'm × ' + L_ + ' × ' + _fxN(r.asOrderPerM3) + 't/m³' + kgTxt(kg.addAs粗粒) + ' = ' + fmt(res.asTon粗粒) + 't',
+    notes: [asCoef, layerSrc, stepNote, kgNote(kg.addAs粗粒)] };
+  fx.rcOrd = { f: 'RC厚 ' + _fxN(t.rcH) + 'm × 路盤幅 ' + _fxN(w3.rbW) + 'm × ' + L_ + ' × ' + _fxN(r.bulkRatioRC) + kgTxt(kg.addRc) + ' = ' + fmt(res.rcOrd) + 'm³',
+    notes: [_fxRatioNote(tk, r, 'rc'), layerSrc, stepNote, kgNote(kg.addRc)] };
+  fx.rmOrd = { f: 'RM厚 ' + _fxN(t.rmH) + 'm × 路盤幅 ' + _fxN(w3.rbW) + 'm × ' + L_ + ' × ' + _fxN(r.bulkRatioRM) + kgTxt(kg.addRm) + ' = ' + fmt(res.rmOrd) + 'm³',
+    notes: [_fxRatioNote(tk, r, 'rm'), layerSrc, stepNote, kgNote(kg.addRm)] };
+
+  var exW_ = '掘削幅 ' + _fxN(w3.exW) + 'm';
+  var refNote = '路盤変更点（路盤下端）' + _fxN(refH) + 'm … ' + _fxTypeName(tk).replace('本復旧', '仮復旧') + 'の合計厚';
+  if (o.bi) {
+    var biH = _btmIsoilH(o.DP, o.DPH, tk), midH = _btmMidH(o.DP, o.DPH, tk);
+    var rule = '現場ルール: 管上100mmまで' + getIsoilLabel(tk) + '、その上は路盤下端まで別材料（' + _fxRuleSrc() + '）';
+    fx.isoilOrd = { f: '（' + getIsoilLabel(tk) + 'H ' + _fxN(biH) + 'm × ' + exW_ + ' × ' + L_ + pipeTxt + '）× ' + _fxN(r.bulkRatioSoil) + ' = ' + fmt(res.isoilOrd) + 'm³',
+      notes: [getIsoilLabel(tk) + 'H = min（管下H ' + _fxN(o.DPH) + ' + 0.1, 床付け ' + _fxN(o.floor) + ' − 路盤変更点 ' + _fxN(refH) + '）', floorNote, refNote, rule, _fxRatioNote(tk, r, 'soil'), pipeNote] };
+    fx.sandOrd = { f: '再生砂 = 0m³', notes: [rule + 'のため再生砂は使わない'] };
+    var midSand = getMidSel(tk) === '再生砂';
+    fx.midOrd = { f: '中間H ' + _fxN(midH) + 'm × ' + exW_ + ' × ' + L_ + ' × ' + _fxN(midSand ? r.bulkRatioSand : r.bulkRatioSoil) + ' = ' + fmt(res.midOrd) + 'm³',
+      notes: ['中間H = 床付け ' + _fxN(o.floor) + ' − 路盤変更点 ' + _fxN(refH) + ' − ' + getIsoilLabel(tk) + 'H ' + _fxN(biH), _fxMidNote(tk), rule,
+              _fxRatioNote(tk, r, midSand ? 'sand' : 'soil')] };
+  } else {
+    var useIsoil = (t.hasImprovedSoil || !!_dynUseIsoil[tk]);
+    var isoilName = useIsoil ? getIsoilLabel(tk) : '改良土';
+    var ruleNote = useIsoil ? (t.hasImprovedSoil ? '改良土を使う型（型プリセット）' : '改良土ルール（この型で有効）') : '';
+    if (o.isSk) {
+      fx.isoilOrd = { f: isoilName + 'H ' + _fxN(o.soilH) + 'm × ' + exW_ + ' × ' + L_ + ' × ' + _fxN(r.bulkRatioSoil) + ' = ' + fmt(res.isoilOrd) + 'm³',
+        notes: ['試掘: ' + isoilName + 'H = DP ' + _fxN(o.DP) + ' − 路盤変更点 ' + _fxN(refH) + '（配管がないので砂なし）', _fxRatioNote(tk, r, 'soil')] };
+    } else {
+      fx.isoilOrd = { f: isoilName + 'H ' + _fxN(o.soilH) + 'm × ' + exW_ + ' × ' + L_ + ' × ' + _fxN(r.bulkRatioSoil) + ' = ' + fmt(res.isoilOrd) + 'm³',
+        notes: [isoilName + 'H = （床付け ' + _fxN(o.floor) + ' − 路盤変更点 ' + _fxN(refH) + '）− 再生砂H ' + _fxN(o.excessSandH), floorNote, refNote, ruleNote, _fxRatioNote(tk, r, 'soil')] };
+    }
+    var sandHNote = (o.isSk && o.soilH > 0) ? '試掘で' + isoilName + 'を使うため再生砂H = 0'
+      : (o.excessSandH > 0
+          ? '再生砂H = min（床付け ' + _fxN(o.floor) + ' − 路盤変更点 ' + _fxN(refH) + ', 管下H ' + _fxN(o.DPH) + ' + 0.1）… 管上100mmまで'
+          : '再生砂H = 床付け ' + _fxN(o.floor) + ' − 路盤下端 ' + _fxN(t.totalH) + '（0未満は0）');
+    fx.sandOrd = { f: '（再生砂H ' + _fxN(o.sandH) + 'm × ' + exW_ + ' × ' + L_ + pipeTxt + '）× ' + _fxN(r.bulkRatioSand) + ' = ' + fmt(res.sandOrd) + 'm³',
+      notes: [sandHNote, floorNote, layerSrc, _fxRatioNote(tk, r, 'sand'), pipeNote, '配管体積が砂より大きいときは0'] };
+    fx.midOrd = null;
+  }
+  return fx;
+}
+// 合計系（本体・特殊部どちらも同じ足し算）
+function _fxSums(fx, res, tk) {
+  var isoilName = ((TYPES[tk] && TYPES[tk].hasImprovedSoil) || !!_dynUseIsoil[tk] || _btmIsoil()) ? getIsoilLabel(tk) : '改良土';
+  var parts = [isoilName + ' ' + fmt(res.isoilOrd), '再生砂 ' + fmt(res.sandOrd)];
+  var midIn = (res.midOrd || 0) > 0 && !_midIsHassei(tk);
+  if (midIn) parts.push(getMidLabel(tk) + ' ' + fmt(res.midOrd));
+  fx.sandSoilSum = { f: parts.join(' + ') + ' = ' + fmt(res.sandSoilSum) + 'm³',
+    notes: [(res.midOrd || 0) > 0 && !midIn ? '発生土は流用なので合計に入れない' : ''] };
+  fx.rcRmSum = { f: 'RC ' + fmt(res.rcOrd) + ' + RM ' + fmt(res.rmOrd) + ' = ' + fmt(res.rcRmSum) + 'm³', notes: [] };
+  return fx;
+}
+// 特殊部（桝）控除の式
+function _fxBuildMas(base, res, o) {
+  var fx = {};
+  var bfx = base._fx || {};
+  var tk = o.typeKey, r = o.r, mw = o.masW, ml = o.masL;
+  var mc = r.masCoef;
+  var coefNote = mc != null ? '桝の係数 ' + _fxN(mc) + ' … オペ入力（桝係数）' : '桝の係数は本体と同じ';
+  var masWL = '桝 ' + _fxN(mw) + 'm × ' + _fxN(ml) + 'm';
+  var line = function(key, name, vol, coef, unit) {
+    var h = (mw * ml) > 0 ? vol / (mw * ml) : 0;
+    var b = bfx[key];
+    fx[key] = { f: '本体 ' + fmt(base[key] || 0) + ' − （' + name + ' ' + _fxN(h) + 'm × ' + masWL + ' × ' + _fxN(coef) + '）= ' + fmt(res[key]) + unit,
+      notes: [b ? '本体: ' + b.f : '', coefNote, '桝ぶんを差し引く（0未満は0）'].concat(b && b.notes ? b.notes.filter(Boolean).slice(0, 3) : []) };
+  };
+  line('asTon密粒', 'AS厚', o.masAS1, r.asOrderPerM3, 't');
+  line('asTon粗粒', 'AS厚', o.masAS2, r.asOrderPerM3, 't');
+  line('rcOrd', 'RC厚', o.masRC, mc != null ? mc : r.bulkRatioRC, 'm³');
+  line('rmOrd', 'RM厚', o.masRM, mc != null ? mc : r.bulkRatioRM, 'm³');
+  line('isoilOrd', getIsoilLabel(tk) + 'H', o.masSoil, mc != null ? mc : r.bulkRatioSoil, 'm³');
+  line('sandOrd', '再生砂H', o.masSand, mc != null ? mc : r.bulkRatioSand, 'm³');
+  if (bfx.midOrd) line('midOrd', '中間H', o.masMid, mc != null ? mc : _midBulk(tk, r), 'm³');
+  fx.isoilOrd.notes.unshift('桝の' + getIsoilLabel(tk) + 'H = 桝底 ' + _fxN(o.masH) + ' を床付けとして同じ式で求める');
+  return _fxSums(fx, res, tk);
+}
+// ── 画面部品 ──
+function _fxBox(fx) {
+  if (!fx) return '';
+  if (typeof fx === 'string') fx = { f: fx };
+  return '<div class="fx-box"><div class="fx-f">' + _fxEsc(fx.f) + '</div>'
+    + (fx.notes || []).filter(Boolean).map(function(n){ return '<div class="fx-n">・' + _fxEsc(n) + '</div>'; }).join('')
+    + '</div>';
+}
+var _FX_BTN = '<button type="button" class="fx-btn" aria-label="計算式を表示">ⓘ</button>';
+// 開いている項目を、再計算で描き直したあとも開いたままにする
+var _fxOpen = {};
+function _fxKey(item) {
+  var host = item.parentElement;
+  while (host && !host.id) host = host.parentElement;
+  return (host ? host.id : '') + '|' + (item.getAttribute('data-fxk') || '');
+}
+function _fxRestore(el) {
+  if (!el) return;
+  el.querySelectorAll('.has-fx').forEach(function(it){ if (_fxOpen[_fxKey(it)]) it.classList.add('fx-open'); });
+}
+document.addEventListener('click', function(e){
+  var it = e.target.closest && e.target.closest('.has-fx');
+  if (!it) return;
+  if (e.target.closest('.fx-box') && !e.target.closest('.fx-btn')) return;   // 式の中は選択・コピーできるよう閉じない
+  var k = _fxKey(it);
+  var open = !it.classList.contains('fx-open');
+  it.classList.toggle('fx-open', open);
+  if (open) _fxOpen[k] = 1; else delete _fxOpen[k];
+});
+function setFxAll(on) {
+  document.body.classList.toggle('fx-all', !!on);
+  try { localStorage.setItem('order_fx_all', on ? '1' : ''); } catch(e) {}
+  var cb = document.getElementById('fxAllToggle');
+  if (cb) cb.checked = !!on;
+}
+(function(){
+  var on = false;
+  try { on = localStorage.getItem('order_fx_all') === '1'; } catch(e) {}
+  var go = function(){ setFxAll(on); };
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', go); else go();
+})();
+
 // 通常パターン計算（路盤厚は仮復旧構成図の固定値を使用）
 function calcNormal(prefix, typeKey) {
   const W   = getNum(`${prefix}-W`);
@@ -3453,10 +3697,16 @@ function calcNormal(prefix, typeKey) {
     midOrd   = _btmMidH(DP, DPH, typeKey) * w3.exW * L * _midBulk(typeKey, r);
   }
 
-  return { asTon密粒, asTon粗粒, rcOrd, rmOrd, isoilOrd, sandOrd, midOrd,
+  const _res = { asTon密粒, asTon粗粒, rcOrd, rmOrd, isoilOrd, sandOrd, midOrd,
            sandSoilSum: isoilOrd + sandOrd + (_midIsHassei(typeKey) ? 0 : midOrd), rcRmSum: rcOrd + rmOrd,
            congaraVol: kg.vol, congaraTon: kg.ton, congaraRestore: kg.restore,
            _w3: w3, _W: W, _L: L };
+  try {
+    _fxAttach(_res, _fxSums(_fxBuildBody({ typeKey, t, r, L, w3, kg, res: _res, asH1: asH密粒, asH2: asH粗粒,
+      DP, DPH, dpTxt: 'DP ' + _fxN(DP) + 'm', floor: _floor, isSk: _isSk, bi: !_isSk && _btmIsoil(),
+      excessSandH, soilH, sandH, pipeVol }), _res, typeKey));
+  } catch(e) { console.warn('[fx] normal', e); }
+  return _res;
 }
 
 // 特殊部あり計算（本体から桝部分を控除）
@@ -3505,7 +3755,7 @@ function calcSpecial(prefix, typeKey) {
   const isoilOrd = Math.max(0, base.isoilOrd - masSoil * _mcSoil);
   const sandOrd  = Math.max(0, base.sandOrd  - masSand * _mcSand);
   const midOrd   = Math.max(0, (base.midOrd || 0) - masMid * (_mc != null ? _mc : _midBulk(typeKey, r)));
-  return {
+  const _res = {
     asTon密粒:   Math.max(0, base.asTon密粒 - masAS密粒 * r.asOrderPerM3),
     asTon粗粒:   Math.max(0, base.asTon粗粒 - masAS粗粒 * r.asOrderPerM3),
     rcOrd,
@@ -3518,6 +3768,11 @@ function calcSpecial(prefix, typeKey) {
     congaraVol: base.congaraVol, congaraTon: base.congaraTon, congaraRestore: base.congaraRestore,
     _w3: base._w3, _W: base._W, _L: base._L,
   };
+  try {
+    _fxAttach(_res, _fxBuildMas(base, _res, { typeKey, r, masH, masW, masL, masAS1: masAS密粒, masAS2: masAS粗粒,
+      masRC, masRM, masSoil, masSand, masMid }));
+  } catch(e) { console.warn('[fx] special', e); }
+  return _res;
 }
 
 // 勾配あり計算（DP・DPHを起点/終点の平均）
@@ -3570,10 +3825,22 @@ function calcGradient(prefix, typeKey) {
     midOrd   = _btmMidH(avgDP, avgDPH, typeKey) * w3.exW * L * _midBulk(typeKey, r);
   }
 
-  return { asTon密粒, asTon粗粒, rcOrd, rmOrd, isoilOrd, sandOrd, midOrd,
+  const _res = { asTon密粒, asTon粗粒, rcOrd, rmOrd, isoilOrd, sandOrd, midOrd,
            sandSoilSum: isoilOrd + sandOrd + (_midIsHassei(typeKey) ? 0 : midOrd), rcRmSum: rcOrd + rmOrd,
            congaraVol: kg.vol, congaraTon: kg.ton, congaraRestore: kg.restore,
            _w3: w3, _W: W, _L: L };
+  try {
+    const _fxb = _fxBuildBody({ typeKey, t, r, L, w3, kg, res: _res, asH1: asH密粒, asH2: asH粗粒,
+      DP: avgDP, DPH: avgDPH, dpTxt: 'DP平均（' + _fxN(DP1) + ' + ' + _fxN(DP2) + '）÷2 = ' + _fxN(avgDP) + 'm',
+      floor: avgDP + avgDPH, isSk: _isSk, bi: !_isSk && _btmIsoil(),
+      excessSandH: gExSandH, soilH: gSoilH, sandH: gSandH, pipeVol });
+    if (!_isSk) {
+      const _dphN = '管下H平均（' + _fxN(DPH1) + ' + ' + _fxN(DPH2) + '）÷2 = ' + _fxN(avgDPH) + 'm（終点が空欄なら起点と同じ）';
+      ['isoilOrd','sandOrd','midOrd'].forEach(k => { if (_fxb[k]) _fxb[k].notes.splice(1, 0, _dphN); });
+    }
+    _fxAttach(_res, _fxSums(_fxb, _res, typeKey));
+  } catch(e) { console.warn('[fx] gradient', e); }
+  return _res;
 }
 
 // 勾配あり特殊部計算
@@ -3624,7 +3891,7 @@ function calcGradientSpecial(prefix, typeKey) {
   const isoilOrd = Math.max(0, base.isoilOrd - masSoil * _mcSoil);
   const sandOrd  = Math.max(0, base.sandOrd  - masSand * _mcSand);
   const midOrd   = Math.max(0, (base.midOrd || 0) - masMid * (_mc != null ? _mc : _midBulk(typeKey, r)));
-  return {
+  const _res = {
     asTon密粒:   Math.max(0, base.asTon密粒 - masAS密粒 * r.asOrderPerM3),
     asTon粗粒:   Math.max(0, base.asTon粗粒 - masAS粗粒 * r.asOrderPerM3),
     rcOrd,
@@ -3638,6 +3905,11 @@ function calcGradientSpecial(prefix, typeKey) {
     rcRmSum:     rcOrd + rmOrd,
     _W: base._W, _L: base._L,
   };
+  try {
+    _fxAttach(_res, _fxBuildMas(base, _res, { typeKey, r, masH, masW, masL, masAS1: masAS密粒, masAS2: masAS粗粒,
+      masRC, masRM, masSoil, masSand, masMid }));
+  } catch(e) { console.warn('[fx] gradSpecial', e); }
+  return _res;
 }
 
 function fmt(n) {
@@ -3869,6 +4141,8 @@ function renderChips(containerId, result, typeKey) {
   const surfName = _asl.filter(a=>a.role==='surface').map(a=>getAsLayerName(a)).join('・') || '密粒度AS';
   const baseName = _asl.filter(a=>a.role==='base'||a.role==='other').map(a=>getAsLayerName(a)).join('・') || '粗粒度AS';
   let html = '';
+  const _fx = result._fx || {};
+  const _wlTxt = 'W ' + _fxN(result._W) + 'm × L ' + _fxN(result._L) + 'm';
   const _isHonMode = (typeof _dynCalcModes !== 'undefined') && (_dynCalcModes[typeKey] === 'hon');
   // hon フリーモード判定（コンクリート路盤：honFreeRows あり）
   const _isHonFreeChip = _isHonMode && (t.honFreeMode || (t.honFreeRows && (t.honFreeRows||[]).length > 0));
@@ -3881,11 +4155,15 @@ function renderChips(containerId, result, typeKey) {
     const _lpairs = [];
     for (const layer of _surfLayers) {
       const lTon = _totSurfT>0 ? result.asTon密粒*(layer.t||0)/_totSurfT : 0;
-      _lpairs.push({ name: getAsLayerName(layer)||layer.preset||'AS層', ton: lTon });
+      _lpairs.push({ name: getAsLayerName(layer)||layer.preset||'AS層', ton: lTon,
+        fx: { f: '表層AS ' + fmt(result.asTon密粒) + 't × 層厚 ' + (layer.t||0) + 'mm ÷ 表層合計厚 ' + _totSurfT + 'mm = ' + fmt(lTon) + 't',
+              notes: [_fx.asTon密粒 ? '表層AS: ' + _fx.asTon密粒.f : ''].concat(_fx.asTon密粒 ? _fx.asTon密粒.notes : []) } });
     }
     for (const layer of _baseLayers) {
       const lTon = _totBaseT>0 ? result.asTon粗粒*(layer.t||0)/_totBaseT : 0;
-      _lpairs.push({ name: getAsLayerName(layer)||layer.preset||'AS層', ton: lTon });
+      _lpairs.push({ name: getAsLayerName(layer)||layer.preset||'AS層', ton: lTon,
+        fx: { f: '基層AS ' + fmt(result.asTon粗粒) + 't × 層厚 ' + (layer.t||0) + 'mm ÷ 基層合計厚 ' + _totBaseT + 'mm = ' + fmt(lTon) + 't',
+              notes: [_fx.asTon粗粒 ? '基層AS: ' + _fx.asTon粗粒.f : ''].concat(_fx.asTon粗粒 ? _fx.asTon粗粒.notes : []) } });
     }
     // Render chips with subtotals for consecutive same-name groups
     let _pi = 0;
@@ -3893,21 +4171,22 @@ function renderChips(containerId, result, typeKey) {
       const _gname = _lpairs[_pi].name;
       let _pj = _pi, _gTon = 0;
       while (_pj < _lpairs.length && _lpairs[_pj].name === _gname) {
-        html += chip(_gname, fmt(_lpairs[_pj].ton), 't');
+        html += chip(_gname, fmt(_lpairs[_pj].ton), 't', false, _lpairs[_pj].fx);
         _gTon += _lpairs[_pj].ton;
         _pj++;
       }
-      if (_pj - _pi > 1) html += chip(`${_gname}【小計】`, fmt(_gTon), 't', true);
+      if (_pj - _pi > 1) html += chip(`${_gname}【小計】`, fmt(_gTon), 't', true,
+        _lpairs.slice(_pi, _pj).map(x => fmt(x.ton)).join(' + ') + ' = ' + fmt(_gTon) + 't');
       _pi = _pj;
     }
   } else if (!_isHonFreeChip) {
     // 通常モード: AS表示（hon フリーモードではASなし→スキップ）
-    html += chip(surfName, fmt(result.asTon密粒), 't');
-    if (show粗粒) html += chip(baseName, fmt(result.asTon粗粒), 't');
+    html += chip(surfName, fmt(result.asTon密粒), 't', false, _fx.asTon密粒);
+    if (show粗粒) html += chip(baseName, fmt(result.asTon粗粒), 't', false, _fx.asTon粗粒);
   } else if (result.asTon密粒 > 0) {
     // hon フリーモードでもASがあれば表示
-    html += chip(surfName, fmt(result.asTon密粒), 't');
-    if (show粗粒 && result.asTon粗粒 > 0) html += chip(baseName, fmt(result.asTon粗粒), 't');
+    html += chip(surfName, fmt(result.asTon密粒), 't', false, _fx.asTon密粒);
+    if (show粗粒 && result.asTon粗粒 > 0) html += chip(baseName, fmt(result.asTon粗粒), 't', false, _fx.asTon粗粒);
   }
   // hon フリーモード: コンクリート層 + CN間路盤材
   if (_isHonFreeChip && (result._W||0) > 0 && (result._L||0) > 0) {
@@ -3918,7 +4197,8 @@ function renderChips(containerId, result, typeKey) {
     if (_cnFrsC.length > 0) {
       html += '<div style="flex-basis:100%;font-size:13px;font-weight:700;color:#f97316;padding:4px 2px 2px;margin-top:2px;">🟧 コンクリート発注（本復旧）</div>';
       _cnFrsC.forEach(r => {
-        html += chipCn((r.name||'コンクリート')+'（'+r.t+'mm）', fmt((r.t/1000)*_wl), 'm³');
+        html += chipCn((r.name||'コンクリート')+'（'+r.t+'mm）', fmt((r.t/1000)*_wl), 'm³',
+          { f: '厚 ' + _fxN(r.t/1000) + 'm × ' + _wlTxt + ' = ' + fmt((r.t/1000)*_wl) + 'm³', notes: ['コンクリートは嵩増しなし', '厚は ' + _fxTypeName(typeKey)] });
       });
     }
     if (_cnRcHC > 0) {
@@ -3926,10 +4206,12 @@ function renderChips(containerId, result, typeKey) {
       const _cnRcLblC = _cnRcSubcatC==='フリー'?'路盤材':_cnRcSubcatC;
       const _cnRcBulkC = getCalcRatios(typeKey).bulkRatioRM || 1.25;
       html += '<div style="flex-basis:100%;font-size:13px;font-weight:700;color:#fb923c;padding:4px 2px 2px;margin-top:2px;">🟠 CN間路盤材（コンクリート工事時）</div>';
-      html += chipCn('CN間路盤材 '+_cnRcLblC+'（'+Math.round(_cnRcHC*1000)+'mm）', fmt(_cnRcHC*_wl*_cnRcBulkC), 'm³');
+      html += chipCn('CN間路盤材 '+_cnRcLblC+'（'+Math.round(_cnRcHC*1000)+'mm）', fmt(_cnRcHC*_wl*_cnRcBulkC), 'm³',
+        { f: '厚 ' + _fxN(_cnRcHC) + 'm × ' + _wlTxt + ' × ' + _fxN(_cnRcBulkC) + ' = ' + fmt(_cnRcHC*_wl*_cnRcBulkC) + 'm³',
+          notes: [_fxRatioNote(typeKey, getCalcRatios(typeKey), 'rm') + '（RMの嵩増率を使う）', '厚は ' + _fxTypeName(typeKey)] });
     }
   }
-  if (showRM)   html += chip(getModeRmLabel(t, typeKey, rmS), fmt(result.rmOrd), 'm³');
+  if (showRM)   html += chip(getModeRmLabel(t, typeKey, rmS), fmt(result.rmOrd), 'm³', false, _fx.rmOrd);
   // honモード && honFreeRbRows（通常モードの既設路盤・鉄板等）がある場合はRC-40の代わりに表示
   const _honFrbChip = _isHonMode
     ? (((t.honFreeRbRows||[]).length > 0)
@@ -3942,21 +4224,23 @@ function renderChips(containerId, result, typeKey) {
   if (_honFrbChip.length > 0 && (result._W||0) > 0 && (result._L||0) > 0) {
     const _chipWL = (result._W) * (result._L);
     _honFrbChip.forEach(r => {
-      html += chip(r.name||'路盤材', fmt((r.t/1000) * _chipWL * WASTE_RB_BULK), 'm³');
+      html += chip(r.name||'路盤材', fmt((r.t/1000) * _chipWL * WASTE_RB_BULK), 'm³', false,
+        { f: '厚 ' + _fxN(r.t/1000) + 'm × ' + _wlTxt + ' × ' + WASTE_RB_BULK + ' = ' + fmt((r.t/1000) * _chipWL * WASTE_RB_BULK) + 'm³',
+          notes: ['嵩増率 ' + WASTE_RB_BULK + ' は固定値（オペ係数は効かない）', '厚は ' + _fxTypeName(typeKey)] });
     });
   } else {
-    html += chip(getModeRcLabel(t, typeKey, rcS), fmt(result.rcOrd), 'm³');
+    html += chip(getModeRcLabel(t, typeKey, rcS), fmt(result.rcOrd), 'm³', false, _fx.rcOrd);
   }
-  if (showRM && _honFrbChip.length === 0) html += chip('RC+RM 合計', fmt(result.rcRmSum), 'm³', true);
+  if (showRM && _honFrbChip.length === 0) html += chip('RC+RM 合計', fmt(result.rcRmSum), 'm³', true, _fx.rcRmSum);
   if (_isHonFreeChip) html += '<div style="flex-basis:100%;font-size:13px;font-weight:700;color:var(--orange);padding:4px 2px 2px;margin-top:2px;">再生砂・改良土</div>';
   if (_btmIsoil()) {
-    html += chip(getIsoilLabel(typeKey) + '（管上100mmまで）', fmt(result.isoilOrd), 'm³');
-    html += chip(getMidLabel(typeKey) + '（管上100mm〜路盤下端）' + (_midIsHassei(typeKey) ? '・発注なし' : ''), fmt(result.midOrd || 0), 'm³');
+    html += chip(getIsoilLabel(typeKey) + '（管上100mmまで）', fmt(result.isoilOrd), 'm³', false, _fx.isoilOrd);
+    html += chip(getMidLabel(typeKey) + '（管上100mm〜路盤下端）' + (_midIsHassei(typeKey) ? '・発注なし' : ''), fmt(result.midOrd || 0), 'm³', false, _fx.midOrd);
   } else {
-  if (t.hasImprovedSoil || !!_dynUseIsoil[typeKey]) html += chip(getIsoilLabel(typeKey), fmt(result.isoilOrd), 'm³');
-  html += chip('再生砂', fmt(result.sandOrd), 'm³');
+  if (t.hasImprovedSoil || !!_dynUseIsoil[typeKey]) html += chip(getIsoilLabel(typeKey), fmt(result.isoilOrd), 'm³', false, _fx.isoilOrd);
+  html += chip('再生砂', fmt(result.sandOrd), 'm³', false, _fx.sandOrd);
   { const _isoilLbl = ((t && t.hasImprovedSoil) || !!_dynUseIsoil[typeKey]) ? getIsoilLabel(typeKey) : '改良土';
-    html += chip(_isoilLbl + '＋再生砂', fmt(result.sandSoilSum), 'm³'); }
+    html += chip(_isoilLbl + '＋再生砂', fmt(result.sandSoilSum), 'm³', false, _fx.sandSoilSum); }
   }
   // ── 掘削影響範囲AS再舗装（per-pattern表示）──
   {
@@ -3968,20 +4252,26 @@ function renderChips(containerId, result, typeKey) {
       const _asReVol = _asReW * _asReL * (_asReT / 1000);
       const _asReTon = _asReVol * AS_ORDER_PER_M3;   // 新規に打つASなので発注係数（5cm=0.123t/㎡）
       html += '<div style="flex-basis:100%;font-size:13px;font-weight:700;color:#10b981;padding:4px 2px 2px;margin-top:4px;">🔵 掘削影響範囲AS再舗装</div>';
-      html += chip('AS再舗装量（密粒）', fmt(_asReTon), 't');
+      const _asReDim = 'W ' + _fxN(_asReW) + 'm × L ' + _fxN(_asReL) + 'm × 厚 ' + _fxN(_asReT/1000) + 'm';
+      html += chip('AS再舗装量（密粒）', fmt(_asReTon), 't', false,
+        { f: _asReDim + ' × ' + _fxN(AS_ORDER_PER_M3) + 't/m³ = ' + fmt(_asReTon) + 't', notes: ['AS係数 2.46t/m³ = 0.123t/㎡（厚5cm）÷ 0.05m（固定。冬季係数は効かない）'] });
       // 撤去する既設ASは実体積の重さ（密度2.35×嵩増1.15）。発注係数2.46ではない
-      html += chip('AS撤去廃材', fmt(_asReVol * AS_DENSITY * WASTE_AS_BULK), 't');
+      html += chip('AS撤去廃材', fmt(_asReVol * AS_DENSITY * WASTE_AS_BULK), 't', false,
+        { f: _asReDim + ' × 密度 ' + AS_DENSITY + ' × 嵩増 ' + WASTE_AS_BULK + ' = ' + fmt(_asReVol * AS_DENSITY * WASTE_AS_BULK) + 't', notes: ['廃材は実体積の重さ（密度2.35 × 廃AS嵩増率1.15、固定値）'] });
     }
   }
   el.innerHTML = html;
+  _fxRestore(el);
 }
-function chip(label, val, unit, accent) {
+function chip(label, val, unit, accent, fx) {
   const style = accent ? 'background:rgba(79,142,247,0.12);border-color:rgba(79,142,247,0.4);' : '';
   const valColor = accent ? 'color:var(--accent);' : 'color:var(--green);';
-  return `<div class="rchip" style="${style}"><div class="rc-label">${label}</div><div class="rc-val" style="${valColor}">${val}<span class="rc-unit"> ${unit}</span></div></div>`;
+  const fxa = fx ? ` has-fx" data-fxk="${_fxEsc(label)}` : '';
+  return `<div class="rchip${fxa}" style="${style}"><div class="rc-label">${label}${fx ? _FX_BTN : ''}</div><div class="rc-val" style="${valColor}">${val}<span class="rc-unit"> ${unit}</span></div>${_fxBox(fx)}</div>`;
 }
-function chipCn(label, val, unit) {
-  return `<div class="rchip" style="border-color:rgba(249,115,22,0.5);background:rgba(249,115,22,0.07);"><div class="rc-label">${label}</div><div class="rc-val" style="color:#f97316;">${val}<span class="rc-unit"> ${unit}</span></div></div>`;
+function chipCn(label, val, unit, fx) {
+  const fxa = fx ? ` has-fx" data-fxk="${_fxEsc(label)}` : '';
+  return `<div class="rchip${fxa}" style="border-color:rgba(249,115,22,0.5);background:rgba(249,115,22,0.07);"><div class="rc-label">${label}${fx ? _FX_BTN : ''}</div><div class="rc-val" style="color:#f97316;">${val}<span class="rc-unit"> ${unit}</span></div>${_fxBox(fx)}</div>`;
 }
 
 // =====================================================================
@@ -9533,10 +9823,34 @@ function renderDynTotal(tid, typeConf) {
   if (!el) return;
   let html = '';
   // ① color対応add関数（路盤構成の色と統一）
-  const add = (label, val, unit, valColor) => {
+  const add = (label, val, unit, valColor, fx) => {
     const vcs = valColor ? ` style="color:${valColor};font-weight:700;"` : '';
-    return `<div class="summary-item"><div class="s-label">${label}</div><div class="s-val"${vcs}>${fmt(val)}<span class="s-unit">${unit}</span></div></div>`;
+    const fxa = fx ? ` has-fx" data-fxk="${_fxEsc(label)}` : '';
+    return `<div class="summary-item${fxa}"><div class="s-label">${label}${fx ? _FX_BTN : ''}</div><div class="s-val"${vcs}>${fmt(val)}<span class="s-unit">${unit}</span></div>${_fxBox(fx)}</div>`;
   };
+  // ── 計算式（ⓘ）用 ──
+  const _PL = { n:'通常', ns:'特殊部', k:'勾配', ks:'勾配特殊部' };
+  const _patNote = '各パターンの式は、パターンカードの同じ項目のⓘで確認できます';
+  // 各パターンの値を足し合わせる式
+  const _fxSum = (key, unit) => {
+    const parts = [];
+    results.forEach((r, i) => { if (r && Math.abs(r[key] || 0) > 1e-9) parts.push(_PL[patterns[i].slice(String(tid).length)] + ' ' + fmt(r[key])); });
+    if (!parts.length) return { f: '入力済みのパターンなし = 0' + unit, notes: [] };
+    return { f: parts.join(' + ') + ' = ' + fmt(s[key]) + unit, notes: [_patNote] };
+  };
+  const _A = (v) => _fxN(v) + '㎡';
+  const _areaNote = '面積 = Σ（各パターンの W × L）= ' + _A(totalWL);
+  const _wasteAreaNote = (function(){
+    const n = [];
+    n.push('全面積 Σ(W×L) = ' + _A(totalWL));
+    if (_genModeSel === 'kari') n.push('「捲るAS」= 仮復旧ASのみ → 現況は計上しない');
+    else if (_genModeSel === 'gen') n.push('「捲るAS」= 現況ASのみ → 全面を現況で計上');
+    if (genWL > 0) n.push('現況廃材面積 = Σ（現況W × 現況L）= ' + _A(genWL) + '（入力値）');
+    else if (_honWasteArea > 0 && _genModeSel !== 'gen') n.push('現況廃材面積 = 本復旧で仮復旧と路盤構成が違うため、全面積を現況として計上 = ' + _A(_honWasteArea));
+    n.push('仮復旧の廃材面積 = 全面積 − 現況で計上した面積 ' + _A(_honWasteArea) + ' = ' + _A(_kariWasteArea));
+    return n;
+  })();
+  const _fixedWaste = '密度 ' + AS_DENSITY + 't/m³・廃AS嵩増 ' + WASTE_AS_BULK + '・廃路盤嵩増 ' + WASTE_RB_BULK + '・コンクリート比重 ' + CONCRETE_DENSITY + ' は固定値';
   const sep = (title, color) =>
     `<div style="grid-column:1/-1;margin:10px 0 4px;padding:6px 10px;background:${color};border-radius:6px;font-size:14px;font-weight:700;color:#fff;letter-spacing:0.5px;">${title}</div>`;
 
@@ -9560,24 +9874,28 @@ function renderDynTotal(tid, typeConf) {
     const _tB = _bL.reduce((acc,a)=>acc+(a.t||0),0);
     // Build [{name,ton}] pairs in order
     const _dtpairs = [];
-    for (const layer of _sL) { const lTon = _tS>0?s.asTon密粒*(layer.t||0)/_tS:0; _dtpairs.push({name:getAsLayerName(layer)||'AS層', ton:lTon}); }
-    for (const layer of _bL) { const lTon = _tB>0?s.asTon粗粒*(layer.t||0)/_tB:0; _dtpairs.push({name:getAsLayerName(layer)||'AS層', ton:lTon}); }
+    const _fxS = _fxSum('asTon密粒', 't'), _fxB = _fxSum('asTon粗粒', 't');
+    for (const layer of _sL) { const lTon = _tS>0?s.asTon密粒*(layer.t||0)/_tS:0; _dtpairs.push({name:getAsLayerName(layer)||'AS層', ton:lTon,
+      fx:{ f:'表層AS計 ' + fmt(s.asTon密粒) + 't × 層厚 ' + (layer.t||0) + 'mm ÷ 表層合計厚 ' + _tS + 'mm = ' + fmt(lTon) + 't', notes:['表層AS計 = ' + _fxS.f, _patNote] }}); }
+    for (const layer of _bL) { const lTon = _tB>0?s.asTon粗粒*(layer.t||0)/_tB:0; _dtpairs.push({name:getAsLayerName(layer)||'AS層', ton:lTon,
+      fx:{ f:'基層AS計 ' + fmt(s.asTon粗粒) + 't × 層厚 ' + (layer.t||0) + 'mm ÷ 基層合計厚 ' + _tB + 'mm = ' + fmt(lTon) + 't', notes:['基層AS計 = ' + _fxB.f, _patNote] }}); }
     // Render with subtotals for consecutive same-name groups
     let _di = 0;
     while (_di < _dtpairs.length) {
       const _dn = _dtpairs[_di].name;
       let _dj = _di, _dgTon = 0;
       while (_dj < _dtpairs.length && _dtpairs[_dj].name === _dn) {
-        html += add(_dn, _dtpairs[_dj].ton, 't', 'var(--orange)');
+        html += add(_dn, _dtpairs[_dj].ton, 't', 'var(--orange)', _dtpairs[_dj].fx);
         _dgTon += _dtpairs[_dj].ton;
         _dj++;
       }
-      if (_dj - _di > 1) html += add(`${_dn}【小計】`, _dgTon, 't', 'rgba(249,115,22,0.95)');
+      if (_dj - _di > 1) html += add(`${_dn}【小計】`, _dgTon, 't', 'rgba(249,115,22,0.95)',
+        { f: _dtpairs.slice(_di, _dj).map(x => fmt(x.ton)).join(' + ') + ' = ' + fmt(_dgTon) + 't' });
       _di = _dj;
     }
   } else {
-    if (s.asTon密粒 > 0) html += add(_surfName, s.asTon密粒, 't', 'var(--orange)');
-    if ((_effT2.asT粗粒||0) > 0 && s.asTon粗粒 > 0) html += add(_baseName, s.asTon粗粒, 't', 'var(--orange)');
+    if (s.asTon密粒 > 0) html += add(_surfName, s.asTon密粒, 't', 'var(--orange)', _fxSum('asTon密粒', 't'));
+    if ((_effT2.asT粗粒||0) > 0 && s.asTon粗粒 > 0) html += add(_baseName, s.asTon粗粒, 't', 'var(--orange)', _fxSum('asTon粗粒', 't'));
   }
   // RM/RC 変数（後で使用）
   const _effRmH = (_effT2.rmH||0);
@@ -9593,13 +9911,17 @@ function renderDynTotal(tid, typeConf) {
       _cnFrs.forEach(r=>{
         const vol=(r.t||0)/1000*totalWL;
         const isAdj=(r.name||'').includes('調整');
-        html += add((r.name||'コンクリート')+'（'+r.t+'mm）', vol, 'm³', '#f97316');
+        html += add((r.name||'コンクリート')+'（'+r.t+'mm）', vol, 'm³', '#f97316',
+          { f:'厚 ' + _fxN((r.t||0)/1000) + 'm × 面積 ' + _A(totalWL) + ' = ' + fmt(vol) + 'm³', notes:[_areaNote, 'コンクリートは嵩増しなし'] });
         if(isAdj) _cnAdjVol+=vol; else _cnNormalVol+=vol;
       });
-      if(_cnNormalVol>0&&_cnAdjVol>0) html += add('コンクリート合算（調整用除く）', _cnNormalVol, 'm³', 'rgba(249,115,22,0.7)');
-      html += add('コンクリート合算（全て）', _honCnH*totalWL, 'm³', 'rgba(249,115,22,0.95)');
+      if(_cnNormalVol>0&&_cnAdjVol>0) html += add('コンクリート合算（調整用除く）', _cnNormalVol, 'm³', 'rgba(249,115,22,0.7)',
+        { f:'調整用以外のコンクリートの合計 = ' + fmt(_cnNormalVol) + 'm³' });
+      html += add('コンクリート合算（全て）', _honCnH*totalWL, 'm³', 'rgba(249,115,22,0.95)',
+        { f:'コンクリート厚計 ' + _fxN(_honCnH) + 'm × 面積 ' + _A(totalWL) + ' = ' + fmt(_honCnH*totalWL) + 'm³', notes:[_areaNote] });
     } else {
-      html += add('コンクリート（本復旧）合計', _honCnH*totalWL, 'm³', '#f97316');
+      html += add('コンクリート（本復旧）合計', _honCnH*totalWL, 'm³', '#f97316',
+        { f:'コンクリート厚 ' + _fxN(_honCnH) + 'm × 面積 ' + _A(totalWL) + ' = ' + fmt(_honCnH*totalWL) + 'm³', notes:[_areaNote, 'コンクリートは嵩増しなし', '厚は ' + _fxTypeName(tid)] });
     }
   }
   const _honCnRcOrdH = _dynMode === 'hon' ? (t.genkyoCnRC||0) : 0;
@@ -9608,10 +9930,12 @@ function renderDynTotal(tid, typeConf) {
     const _cnRcLabel = _cnRcSubcat==='フリー'?'路盤材':_cnRcSubcat;
     html += sep('🟠 CN間路盤材（別途発注・コンクリート工事時）／路盤材／改良土・再生砂', 'rgba(251,146,60,0.75)');
     const _cnRcBulk = getCalcRatios(tid).bulkRatioRM || 1.25;
-    html += add('CN間路盤材 '+_cnRcLabel+'（'+Math.round(_honCnRcOrdH*1000)+'mm）', _honCnRcOrdH * totalWL * _cnRcBulk, 'm³', '#fb923c');
+    html += add('CN間路盤材 '+_cnRcLabel+'（'+Math.round(_honCnRcOrdH*1000)+'mm）', _honCnRcOrdH * totalWL * _cnRcBulk, 'm³', '#fb923c',
+      { f:'厚 ' + _fxN(_honCnRcOrdH) + 'm × 面積 ' + _A(totalWL) + ' × ' + _fxN(_cnRcBulk) + ' = ' + fmt(_honCnRcOrdH * totalWL * _cnRcBulk) + 'm³',
+        notes:[_areaNote, _fxRatioNote(tid, getCalcRatios(tid), 'rm') + '（RMの嵩増率を使う）'] });
   }
   // RM/RC（コンクリート・CN間の後）
-  if (_effRmH > 0) html += add(`${getModeRmLabel(_effT2, tid, _effRmS)}合計`, s.rmOrd, 'm³', 'var(--green)');
+  if (_effRmH > 0) html += add(`${getModeRmLabel(_effT2, tid, _effRmS)}合計`, s.rmOrd, 'm³', 'var(--green)', _fxSum('rmOrd', 'm³'));
   // honモード && honFreeRbRows（または honRbLayers.cat=free フォールバック）がある場合は既設路盤等を表示（RC-40の代わり）
   const _effHonFrb = (_dynMode === 'hon')
     ? (
@@ -9626,20 +9950,25 @@ function renderDynTotal(tid, typeConf) {
   if (_honFrbDisp.length > 0) {
     _honFrbDisp.forEach(r => {
       const _rbVol = (r.t/1000) * totalWL * WASTE_RB_BULK;
-      html += add(r.name||'路盤材', _rbVol, 'm³', 'var(--green)');
+      html += add(r.name||'路盤材', _rbVol, 'm³', 'var(--green)',
+        { f:'厚 ' + _fxN(r.t/1000) + 'm × 面積 ' + _A(totalWL) + ' × ' + WASTE_RB_BULK + ' = ' + fmt(_rbVol) + 'm³', notes:[_areaNote, '嵩増率 ' + WASTE_RB_BULK + ' は固定値（オペ係数は効かない）'] });
     });
   } else {
-    html += add(`${getModeRcLabel(_effT2, tid, _effRcS)}合計`, s.rcOrd, 'm³', 'var(--green)');
+    html += add(`${getModeRcLabel(_effT2, tid, _effRcS)}合計`, s.rcOrd, 'm³', 'var(--green)', _fxSum('rcOrd', 'm³'));
   }
-  if (_effRmH > 0 && _honFrbDisp.length === 0) html += add('RC + RM 合計', s.rcRmSum, 'm³', 'var(--green)');
+  if (_effRmH > 0 && _honFrbDisp.length === 0) html += add('RC + RM 合計', s.rcRmSum, 'm³', 'var(--green)',
+    { f:'RC ' + fmt(s.rcOrd) + ' + RM ' + fmt(s.rmOrd) + ' = ' + fmt(s.rcRmSum) + 'm³' });
   if (_btmIsoil()) {
-    html += add(getIsoilLabel(tid) + '（管上100mmまで）', s.isoilOrd, 'm³', 'rgba(234,179,8,0.95)');
-    html += add(getMidLabel(tid) + '（管上100mm〜路盤下端）' + (_midIsHassei(tid) ? '・発注なし' : ''), s.midOrd, 'm³', 'rgba(234,179,8,0.75)');
+    const _rb = '現場ルール: 管上100mmまで' + getIsoilLabel(tid) + '、その上は路盤下端まで別材料（' + _fxRuleSrc() + '）';
+    const _f1 = _fxSum('isoilOrd', 'm³'); _f1.notes.push(_rb);
+    const _f2 = _fxSum('midOrd', 'm³'); _f2.notes.push(_fxMidNote(tid), _rb);
+    html += add(getIsoilLabel(tid) + '（管上100mmまで）', s.isoilOrd, 'm³', 'rgba(234,179,8,0.95)', _f1);
+    html += add(getMidLabel(tid) + '（管上100mm〜路盤下端）' + (_midIsHassei(tid) ? '・発注なし' : ''), s.midOrd, 'm³', 'rgba(234,179,8,0.75)', _f2);
   }
   else { const _isoilLbl3 = ((_effT2 && _effT2.hasImprovedSoil) || !!_dynUseIsoil[tid]) ? getIsoilLabel(tid) : '改良土';
-    if (_effT2.hasImprovedSoil || !!_dynUseIsoil[tid]) html += add(_isoilLbl3, s.isoilOrd, 'm³', 'rgba(234,179,8,0.95)');
-    html += add('再生砂', s.sandOrd, 'm³', 'var(--orange)');
-    html += add(_isoilLbl3 + '＋再生砂', s.sandSoilSum, 'm³', 'var(--orange)'); }
+    if (_effT2.hasImprovedSoil || !!_dynUseIsoil[tid]) html += add(_isoilLbl3, s.isoilOrd, 'm³', 'rgba(234,179,8,0.95)', _fxSum('isoilOrd', 'm³'));
+    html += add('再生砂', s.sandOrd, 'm³', 'var(--orange)', _fxSum('sandOrd', 'm³'));
+    html += add(_isoilLbl3 + '＋再生砂', s.sandSoilSum, 'm³', 'var(--orange)', _fxSum('sandSoilSum', 'm³')); }
 
   if (totalWL > 0 || genWL > 0) {
     // 仮復旧廃材（kariHaibanWL>0）と現況廃材（genWL>0）を個別に表示
@@ -9647,12 +9976,18 @@ function renderDynTotal(tid, typeConf) {
       const _kariWL = _dynMode==='hon' ? '🗑️ 路盤廃材　仮復旧路盤（本復旧時 除去）' : '🗑️ 路盤廃材（仮復旧）';
       const _kariColor = 'rgba(234,88,12,0.75)';  // 仮復旧色は常にオレンジ
       html += sep(`${_kariWL}　${fmt(kariHaibanWL)}㎡`, _kariColor);
-      html += add(`廃材AS（${_kariT.asT密粒}${_kariT.asT粗粒>0?'＋'+_kariT.asT粗粒:''}mm）`, kariAsWaste, 't', 'rgba(249,115,22,0.85)');
-      if (_kariT.rmH>0) html += add('廃路盤材（RC＋RM）合計', kariRcRmWaste, 'm³', 'var(--green)');
-      else              html += add('廃路盤材 合計', kariRcWaste, 'm³', 'var(--green)');
+      const _kA = '面積 ' + _A(_kariWasteArea);
+      html += add(`廃材AS（${_kariT.asT密粒}${_kariT.asT粗粒>0?'＋'+_kariT.asT粗粒:''}mm）`, kariAsWaste, 't', 'rgba(249,115,22,0.85)',
+        { f:'仮復旧AS厚 ' + _fxN(kariAsH) + 'm × ' + _kA + ' × 密度 ' + AS_DENSITY + ' × 嵩増 ' + WASTE_AS_BULK + ' = ' + fmt(kariAsWaste) + 't', notes:_wasteAreaNote.concat([_fixedWaste]) });
+      if (_kariT.rmH>0) html += add('廃路盤材（RC＋RM）合計', kariRcRmWaste, 'm³', 'var(--green)',
+        { f:'（RC厚 ' + _fxN(_kariT.rcH) + ' + RM厚 ' + _fxN(_kariT.rmH) + '）m × ' + _kA + ' × 嵩増 ' + WASTE_RB_BULK + ' = ' + fmt(kariRcRmWaste) + 'm³', notes:_wasteAreaNote.concat([_fixedWaste]) });
+      else              html += add('廃路盤材 合計', kariRcWaste, 'm³', 'var(--green)',
+        { f:'RC厚 ' + _fxN(_kariT.rcH) + 'm × ' + _kA + ' × 嵩増 ' + WASTE_RB_BULK + ' = ' + fmt(kariRcWaste) + 'm³', notes:_wasteAreaNote.concat([_fixedWaste]) });
       if (_kariCnH > 0) {
-        html += add(`コンクリート廃材（${Math.round(_kariCnH*1000)}mm）`, kariCnWasteVol, 'm³', '#a78bfa');
-        html += add('コンクリート廃材 重量', kariCnWasteT, 't', '#c4b5fd');
+        html += add(`コンクリート廃材（${Math.round(_kariCnH*1000)}mm）`, kariCnWasteVol, 'm³', '#a78bfa',
+          { f:'コンクリート厚 ' + _fxN(_kariCnH) + 'm × ' + _kA + ' = ' + fmt(kariCnWasteVol) + 'm³', notes:_wasteAreaNote });
+        html += add('コンクリート廃材 重量', kariCnWasteT, 't', '#c4b5fd',
+          { f:fmt(kariCnWasteVol) + 'm³ × 比重 ' + CONCRETE_DENSITY + ' = ' + fmt(kariCnWasteT) + 't' });
       }
     }
     // 現況廃材: genWL>0（ユーザー入力）または _honWasteArea>0（kariRb なし hon モード）
@@ -9661,27 +9996,42 @@ function renderDynTotal(tid, typeConf) {
         ? (_genPatCnt === 1 ? `${fmt(totalGenW)}×${fmt(totalGenL)}=${fmt(genWL)}㎡` : `${fmt(genWL)}㎡`)
         : `${fmt(_honWasteArea)}㎡`;
       html += sep(`🗑️ 路盤廃材（現況・本復旧）　${_honWlLabel}`, 'rgba(124,58,237,0.75)');
-      if ((_kariT.genkyoAsH||0)>0) html += add(`廃材AS（現況 ${Math.round((_kariT.genkyoAsH||0)*1000)}mm）`, honAsWaste, 't', 'rgba(249,115,22,0.85)');
+      const _hA = '面積 ' + _A(_honWasteArea);
+      if ((_kariT.genkyoAsH||0)>0) html += add(`廃材AS（現況 ${Math.round((_kariT.genkyoAsH||0)*1000)}mm）`, honAsWaste, 't', 'rgba(249,115,22,0.85)',
+        { f:'現況AS厚 ' + _fxN(_honAsH_eff) + 'm × ' + _hA + ' × 密度 ' + AS_DENSITY + ' × 嵩増 ' + WASTE_AS_BULK + ' = ' + fmt(honAsWaste) + 't',
+          notes:[(_genAsOv != null ? '現況AS厚は計算カードの上書き欄の値' : '現況AS厚は ' + _fxTypeName(tid).replace('仮復旧', '本復旧'))].concat(_wasteAreaNote, [_fixedWaste]) });
       const _honCnRcH  = (_kariT.genkyoCnRC||0);  // コンクリート間のRC
       const _honCnRcWaste = _honCnRcH * _honWasteArea * WASTE_RB_BULK;
       // コンクリート廃材を先頭に表示（路盤構成順に合わせる）
       if (_honCnH > 0) {
-        html += add(`コンクリート廃材（現況 ${Math.round(_honCnH*1000)}mm）`, honCnWasteVol, 'm³', '#a78bfa');
-        html += add('コンクリート廃材 重量', honCnWasteT, 't', '#c4b5fd');
+        html += add(`コンクリート廃材（現況 ${Math.round(_honCnH*1000)}mm）`, honCnWasteVol, 'm³', '#a78bfa',
+          { f:'コンクリート厚 ' + _fxN(_honCnH) + 'm × ' + _hA + ' = ' + fmt(honCnWasteVol) + 'm³', notes:_wasteAreaNote });
+        html += add('コンクリート廃材 重量', honCnWasteT, 't', '#c4b5fd',
+          { f:fmt(honCnWasteVol) + 'm³ × 比重 ' + CONCRETE_DENSITY + ' = ' + fmt(honCnWasteT) + 't' });
       }
       // honFreeRbRows（既設路盤等）廃材を個別表示
       _honFrbWasteRows.forEach(r => {
-        html += add((r.name||'路盤材')+'廃材（'+r.t+'mm）', (r.t/1000)*_honWasteArea*WASTE_RB_BULK, 'm³', 'var(--green)');
+        html += add((r.name||'路盤材')+'廃材（'+r.t+'mm）', (r.t/1000)*_honWasteArea*WASTE_RB_BULK, 'm³', 'var(--green)',
+          { f:'厚 ' + _fxN(r.t/1000) + 'm × ' + _hA + ' × 嵩増 ' + WASTE_RB_BULK + ' = ' + fmt((r.t/1000)*_honWasteArea*WASTE_RB_BULK) + 'm³', notes:_wasteAreaNote });
       });
+      const _hRbFx = (function(){
+        const parts = [];
+        if ((_kariT.genkyoRC||0) > 0) parts.push('現況RC ' + _fxN(_kariT.genkyoRC));
+        if ((_kariT.genkyoRM||0) > 0) parts.push('現況RM ' + _fxN(_kariT.genkyoRM));
+        let f = '（' + (parts.join(' + ') || '0') + '）m × ' + _hA + ' × 嵩増 ' + WASTE_RB_BULK + ' = ' + fmt(honRcWaste + honRmWaste) + 'm³';
+        if (honFrbWaste > 0) f += '　＋ 既設路盤等 ' + fmt(honFrbWaste) + ' = ' + fmt(honRcRmWaste) + 'm³';
+        return { f: f, notes: _wasteAreaNote.concat([_fixedWaste]) };
+      })();
       if ((_kariT.genkyoCnH||0)>0 && (_kariT.genkyoRC||0)>0) {
         // コンクリートとRC両方ある場合: CN間路盤材廃材 → 廃路盤材合計
-        if (_honCnRcH > 0) { const _cnRcSubcat=(_kariT.genkyoCnRCSubcat||'RC-40'); const _cnRcLabel=_cnRcSubcat==='フリー'?'路盤材':_cnRcSubcat; html += add(`コンクリート間 ${_cnRcLabel}廃材（${Math.round(_honCnRcH*1000)}mm）`, _honCnRcWaste, 'm³', '#fb923c'); }
-        if ((_kariT.genkyoRM||0)>0 || honFrbWaste>0) html += add('廃路盤材（RC＋RM）合計', honRcRmWaste, 'm³', 'var(--green)');
-        else if ((_kariT.genkyoRC||0)>0) html += add('廃路盤材 合計', honRcWaste, 'm³', 'var(--green)');
+        if (_honCnRcH > 0) { const _cnRcSubcat=(_kariT.genkyoCnRCSubcat||'RC-40'); const _cnRcLabel=_cnRcSubcat==='フリー'?'路盤材':_cnRcSubcat; html += add(`コンクリート間 ${_cnRcLabel}廃材（${Math.round(_honCnRcH*1000)}mm）`, _honCnRcWaste, 'm³', '#fb923c',
+          { f:'厚 ' + _fxN(_honCnRcH) + 'm × ' + _hA + ' × 嵩増 ' + WASTE_RB_BULK + ' = ' + fmt(_honCnRcWaste) + 'm³', notes:_wasteAreaNote }); }
+        if ((_kariT.genkyoRM||0)>0 || honFrbWaste>0) html += add('廃路盤材（RC＋RM）合計', honRcRmWaste, 'm³', 'var(--green)', _hRbFx);
+        else if ((_kariT.genkyoRC||0)>0) html += add('廃路盤材 合計', honRcWaste, 'm³', 'var(--green)', _hRbFx);
       } else if ((_kariT.genkyoRM||0)>0 || honFrbWaste>0) {
-        html += add('廃路盤材（RC＋RM）合計', honRcRmWaste, 'm³', 'var(--green)');
+        html += add('廃路盤材（RC＋RM）合計', honRcRmWaste, 'm³', 'var(--green)', _hRbFx);
       } else if ((_kariT.genkyoRC||0)>0) {
-        html += add('廃路盤材 合計', honRcWaste, 'm³', 'var(--green)');
+        html += add('廃路盤材 合計', honRcWaste, 'm³', 'var(--green)', _hRbFx);
       }
     }
     // ── 路盤廃材合計（仮復旧＋現況 両方ある場合） ──
@@ -9689,41 +10039,47 @@ function renderDynTotal(tid, typeConf) {
       html += sep('📊 路盤廃材　合計（仮復旧＋現況）', 'rgba(71,85,105,0.85)');
       // 表示順: AS → コンクリート廃材 → CN間路盤材 → 廃路盤材（RC+RM）
       const _totAsW = kariAsWaste + honAsWaste;
-      if (_totAsW > 0) html += add('AS廃材 合計', _totAsW, 't', 'rgba(249,115,22,0.85)');
+      const _sum2 = (a, b, u) => ({ f:'仮復旧 ' + fmt(a) + ' + 現況 ' + fmt(b) + ' = ' + fmt(a + b) + u });
+      if (_totAsW > 0) html += add('AS廃材 合計', _totAsW, 't', 'rgba(249,115,22,0.85)', _sum2(kariAsWaste, honAsWaste, 't'));
       const _totCnVol = kariCnWasteVol + honCnWasteVol;
       const _totCnT   = kariCnWasteT   + honCnWasteT;
-      if (_totCnVol > 0) html += add('コンクリート廃材 合計', _totCnVol, 'm³', '#a78bfa');
-      if (_totCnT   > 0) html += add('コンクリート廃材 重量 合計', _totCnT, 't', '#c4b5fd');
+      if (_totCnVol > 0) html += add('コンクリート廃材 合計', _totCnVol, 'm³', '#a78bfa', _sum2(kariCnWasteVol, honCnWasteVol, 'm³'));
+      if (_totCnT   > 0) html += add('コンクリート廃材 重量 合計', _totCnT, 't', '#c4b5fd', _sum2(kariCnWasteT, honCnWasteT, 't'));
       const _totCnRcH = (_kariT.genkyoCnRC||0);
       const _totCnRcW = _totCnRcH * _honWasteArea * WASTE_RB_BULK;
       if (_totCnRcH > 0) {
         const _tSub = (_kariT.genkyoCnRCSubcat||'RC-40'); const _tLbl = _tSub==='フリー'?'路盤材':_tSub;
-        html += add(`コンクリート間 ${_tLbl}廃材 合計`, _totCnRcW, 'm³', '#fb923c');
+        html += add(`コンクリート間 ${_tLbl}廃材 合計`, _totCnRcW, 'm³', '#fb923c',
+          { f:'厚 ' + _fxN(_totCnRcH) + 'm × 面積 ' + _A(_honWasteArea) + ' × 嵩増 ' + WASTE_RB_BULK + ' = ' + fmt(_totCnRcW) + 'm³' });
       }
       const _hasRm = (_kariT.rmH||0)>0 || (_kariT.genkyoRM||0)>0;
       const _totRcRm   = kariRcRmWaste + honRcRmWaste;
       const _totRcOnly = kariRcWaste + honRcWaste;
-      if (_hasRm && _totRcRm > 0) html += add('廃路盤材（RC＋RM）合計', _totRcRm, 'm³', 'var(--green)');
-      else if (_totRcOnly > 0) html += add('廃路盤材 合計', _totRcOnly, 'm³', 'var(--green)');
+      if (_hasRm && _totRcRm > 0) html += add('廃路盤材（RC＋RM）合計', _totRcRm, 'm³', 'var(--green)', _sum2(kariRcRmWaste, honRcRmWaste, 'm³'));
+      else if (_totRcOnly > 0) html += add('廃路盤材 合計', _totRcOnly, 'm³', 'var(--green)', _sum2(kariRcWaste, honRcWaste, 'm³'));
     }
   }
 
   // ── コンガラ（LO・L型壊し）撤去 ──
   const _cnPats = [`${tid}n`, `${tid}ns`, ...(typeConf.noGradient ? [] : [`${tid}k`, `${tid}ks`])];
   let totalLoVol = 0, noRestoreVol = 0;
+  const _loParts = [];
   _cnPats.forEach(p => {
     const loW = parseFloat(document.getElementById(`${p}-loW`)?.value) || 0;
     const loL = parseFloat(document.getElementById(`${p}-loL`)?.value) || 0;
     const loT = parseFloat(document.getElementById(`${p}-loT`)?.value) || 0;
     const v   = loW * loL * (loT / 1000);
+    if (v > 0) _loParts.push(_fxN(loW) + '×' + _fxN(loL) + '×' + _fxN(loT / 1000));
     totalLoVol += v;
     const _rc = document.getElementById(`${p}-loRestore`);
     if (_rc && !_rc.checked) noRestoreVol += v;   // 復旧しない＝舗装で埋め戻す
   });
   if (totalLoVol > 0) {
     html += sep('🗑️ コンガラ（LO・L型壊し）撤去', 'rgba(249,115,22,0.75)');
-    html += add('コンガラ撤去量', totalLoVol, 'm³', '#fb923c');
-    html += add('コンガラ廃材 重量', totalLoVol * CONCRETE_DENSITY, 't', '#fdba74');
+    html += add('コンガラ撤去量', totalLoVol, 'm³', '#fb923c',
+      { f:_loParts.join(' + ') + ' = ' + fmt(totalLoVol) + 'm³', notes:['W(m) × L(m) × 厚(m)。既設CN撤去（LO・L型壊し）欄の値'] });
+    html += add('コンガラ廃材 重量', totalLoVol * CONCRETE_DENSITY, 't', '#fdba74',
+      { f:fmt(totalLoVol) + 'm³ × 比重 ' + CONCRETE_DENSITY + ' = ' + fmt(totalLoVol * CONCRETE_DENSITY) + 't' });
     if (noRestoreVol > 0) {
       html += `<div style="grid-column:1/-1;font-size:13px;color:#fdba74;background:rgba(249,115,22,0.10);border:1px solid rgba(249,115,22,0.35);border-radius:7px;padding:7px 11px;margin-top:2px;">
         ⚠️ うち <b>${noRestoreVol.toFixed(3)} m³</b> は「L型を復旧しない」設定です。この断面ぶんの AS・路盤材を上の各材料へ自動加算しています。</div>`;
@@ -9732,20 +10088,26 @@ function renderDynTotal(tid, typeConf) {
 
   // ── 掘削影響範囲AS再舗装 ──
   let totalAsReVol = 0;
+  const _asReParts = [];
   _cnPats.forEach(p => {
     const asW = parseFloat(document.getElementById(`${p}-asReW`)?.value)||0;
     const asL = parseFloat(document.getElementById(`${p}-asReL`)?.value)||0;
     const asT = parseFloat(document.getElementById(`${p}-asReT`)?.value)||0;
+    if (asW * asL * asT > 0) _asReParts.push(_fxN(asW) + '×' + _fxN(asL) + '×' + _fxN(asT / 1000));
     totalAsReVol += asW * asL * (asT / 1000);
   });
+  const _asReVolTxt = '体積（' + _asReParts.join(' + ') + '）' + fmt(totalAsReVol) + 'm³';
   if (totalAsReVol > 0) {
     const totalAsReTon = totalAsReVol * AS_ORDER_PER_M3;   // 新規AS → 発注係数
     html += sep('🔵 掘削影響範囲AS再舗装・撤去', 'rgba(16,185,129,0.75)');
-    html += add('AS再舗装量（密粒度）', totalAsReTon, 't', '#34d399');
-    html += add('AS撤去廃材 重量', totalAsReVol * AS_DENSITY * WASTE_AS_BULK, 't', '#6ee7b7');   // 廃材は密度×嵩増
+    html += add('AS再舗装量（密粒度）', totalAsReTon, 't', '#34d399',
+      { f:_asReVolTxt + ' × ' + _fxN(AS_ORDER_PER_M3) + 't/m³ = ' + fmt(totalAsReTon) + 't', notes:['AS係数 2.46t/m³ = 0.123t/㎡（厚5cm）÷ 0.05m（固定。冬季係数は効かない）'] });
+    html += add('AS撤去廃材 重量', totalAsReVol * AS_DENSITY * WASTE_AS_BULK, 't', '#6ee7b7',   // 廃材は密度×嵩増
+      { f:_asReVolTxt + ' × 密度 ' + AS_DENSITY + ' × 嵩増 ' + WASTE_AS_BULK + ' = ' + fmt(totalAsReVol * AS_DENSITY * WASTE_AS_BULK) + 't' });
   }
 
   el.innerHTML = html;
+  _fxRestore(el);
 
   // ── 🔩 鉄板枚数計算（summary-gridの外・永続inputを参照） ──
   const _totalL = results.filter(Boolean).reduce((acc, r) => acc + (r._L||0), 0);
