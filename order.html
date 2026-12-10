@@ -3588,7 +3588,7 @@ function _fxRuleSrc() {
 function _fxMidNote(typeKey) {
   var sel = getMidSel(typeKey);
   return '管上100mm〜路盤下端の材料: ' + getMidLabel(typeKey)
-    + (sel === '発生土' ? '（既定・流用なので発注なし）' : '（この型で選択）');
+    + (sel === '発生土' ? '（既定・流用なので発注なし。改良土などに切り替えると、この数量を発注量に入れます）' : '（この型で選択）');
 }
 
 // 通常・勾配の本体ぶんの式をまとめて作る
@@ -4312,7 +4312,7 @@ function renderChips(containerId, result, typeKey) {
   if (_isHonFreeChip) html += '<div style="flex-basis:100%;font-size:13px;font-weight:700;color:var(--orange);padding:4px 2px 2px;margin-top:2px;">再生砂・改良土</div>';
   if (_btmIsoil()) {
     html += chip(getIsoilLabel(typeKey) + '（管上100mmまで）', fmt(result.isoilOrd), 'm³', false, _fx.isoilOrd);
-    html += chip(getMidLabel(typeKey) + '（管上100mm〜路盤下端）' + (_midIsHassei(typeKey) ? '・発注なし' : ''), fmt(result.midOrd || 0), 'm³', false, _fx.midOrd);
+    html += chip(getMidLabel(typeKey) + '（管上100mm〜路盤下端）' + (_midIsHassei(typeKey) ? '・発注なし（参考数量）' : ''), fmt(result.midOrd || 0), 'm³', false, _fx.midOrd);
   } else {
   if (t.hasImprovedSoil || !!_dynUseIsoil[typeKey]) html += chip(getIsoilLabel(typeKey), fmt(result.isoilOrd), 'm³', false, _fx.isoilOrd);
   html += chip('再生砂', fmt(result.sandOrd), 'm³', false, _fx.sandOrd);
@@ -8794,14 +8794,16 @@ function buildDynamicTypeHTML(siteId, siteName, t) {
     box-shadow:0 0 0 4px rgba(234,179,8,0.07);">
     <div style="display:flex;align-items:center;gap:10px;flex:1;min-width:220px;">
       <input type="checkbox" id="${tid}-isoil-toggle"
-        ${t.hasImprovedSoil ? 'checked disabled title="このタイプは常時有効"' : ''}
+        ${t.hasImprovedSoil ? 'checked disabled title="このタイプは常時有効"'
+          : (_btmIsoil() ? 'checked disabled title="現場ルール（PFI磯子）で常時有効"' : '')}
         onchange="toggleDynIsoil('${tid}',this.checked,TYPES['${tid}'])"
         style="width:22px;height:22px;cursor:${t.hasImprovedSoil?'default':'pointer'};accent-color:#eab308;flex-shrink:0;">
       <label for="${tid}-isoil-toggle" style="font-size:19px;font-weight:800;color:rgba(234,179,8,1);cursor:${t.hasImprovedSoil?'default':'pointer'};line-height:1.4;letter-spacing:0.3px;">
         ${_btmIsoil()
           ? '🔁 PFI磯子ルール：管上100mmまで＝<span id="' + tid + '-isoil-label-disp">改良土</span>／そこから路盤変更点まで＝下で選ぶ埋戻し材（既定：発生土）'
           : '🔁 改良土ルール：管上100mm→路盤変更点＝<span id="' + tid + '-isoil-label-disp">改良土</span>／それ以下＝再生砂（小田原は砂）'}
-        ${t.hasImprovedSoil ? '<span style="font-weight:400;color:var(--text3);font-size:14px;">（常時有効）</span>' : ''}
+        ${t.hasImprovedSoil ? '<span style="font-weight:400;color:var(--text3);font-size:14px;">（常時有効）</span>'
+          : (_btmIsoil() ? '<span style="font-weight:400;color:var(--text3);font-size:14px;">（現場ルールで常時有効・押し忘れなし）</span>' : '')}
       </label>
     </div>
     <div style="display:flex;align-items:center;gap:6px;margin-top:2px;">
@@ -10108,7 +10110,7 @@ function renderDynTotal(tid, typeConf) {
     const _f1 = _fxSum('isoilOrd', 'm³'); _f1.notes.push(_rb);
     const _f2 = _fxSum('midOrd', 'm³'); _f2.notes.push(_fxMidNote(tid), _rb);
     html += add(getIsoilLabel(tid) + '（管上100mmまで）', s.isoilOrd, 'm³', 'rgba(234,179,8,0.95)', _f1);
-    html += add(getMidLabel(tid) + '（管上100mm〜路盤下端）' + (_midIsHassei(tid) ? '・発注なし' : ''), s.midOrd, 'm³', 'rgba(234,179,8,0.75)', _f2);
+    html += add(getMidLabel(tid) + '（管上100mm〜路盤下端）' + (_midIsHassei(tid) ? '・発注なし（参考数量）' : ''), s.midOrd, 'm³', 'rgba(234,179,8,0.75)', _f2);
   }
   else { const _isoilLbl3 = ((_effT2 && _effT2.hasImprovedSoil) || !!_dynUseIsoil[tid]) ? getIsoilLabel(tid) : '改良土';
     if (_effT2.hasImprovedSoil || !!_dynUseIsoil[tid]) html += add(_isoilLbl3, s.isoilOrd, 'm³', 'rgba(234,179,8,0.95)', _fxSum('isoilOrd', 'm³'));
