@@ -465,6 +465,20 @@ function forceReload(){
   }
   .fx-all-bar input { width:20px; height:20px; accent-color:var(--accent); flex-shrink:0; }
   .fx-all-bar small { color:var(--text3); font-size:12.5px; }
+  /* 必須入力・発注係数の強調（入力忘れ防止） */
+  .field.req-field > label::after { content:'必須'; margin-left:6px; font-size:11px; font-weight:800; padding:1px 6px; border-radius:9px;
+    background:rgba(245,158,11,.18); color:#fbbf24; border:1px solid rgba(245,158,11,.5); vertical-align:middle; }
+  .field.req-field.req-ok > label::after { content:'✓'; background:rgba(34,197,94,.15); color:#4ade80; border-color:rgba(34,197,94,.45); }
+  .field input.req-miss { border:2px solid #f59e0b !important; background:rgba(245,158,11,.14) !important; }
+  .req-note { display:block; margin:0 0 8px; font-size:12.5px; font-weight:800; padding:2px 8px; border-radius:10px;
+    background:rgba(245,158,11,.16); color:#fbbf24; border:1px solid rgba(245,158,11,.5); }
+  .coef-badge { display:inline-block; font-size:13px; font-weight:800; padding:3px 10px; border-radius:12px; line-height:1.4; }
+  .coef-need { border:2px solid #f59e0b !important; background:rgba(245,158,11,.07) !important; box-shadow:0 0 0 3px rgba(245,158,11,.12); }
+  .coef-need .coef-badge { background:rgba(245,158,11,.2); color:#fbbf24; border:1px solid rgba(245,158,11,.6); }
+  .coef-need .coef-day input { border:2px solid #f59e0b !important; background:rgba(245,158,11,.12) !important; }
+  .coef-need .coef-cond-lbl { color:#fbbf24 !important; font-weight:800; }
+  .coef-ok { border:2px solid rgba(34,197,94,.65) !important; background:rgba(34,197,94,.05) !important; }
+  .coef-ok .coef-badge { background:rgba(34,197,94,.16); color:#4ade80; border:1px solid rgba(34,197,94,.5); }
 
   /* EMPTY STATE */
   .empty-state {
@@ -3357,6 +3371,59 @@ function applyPatternFilter(tid){
   return { shown: shown, hidden: hidden };
 }
 // 指定パターンの入力を消す（残留値の掃除用）
+// =====================================================================
+// 必須入力欄の強調（W・L・DP・管下H）
+//   ラベルに「必須」を付け、入力が始まったパターンで空いている欄はオレンジで示す。
+//   計算には一切触れない（見た目だけ）。
+// =====================================================================
+function _reqFields(tid, pat){
+  var pfx = tid + pat;
+  var grad = !!document.getElementById(pfx + '-DP1');
+  var keys = grad ? [['W','W'],['L','L'],['DP1','DP 起点'],['DP2','DP 終点'],['DPH1','管下H 起点']]
+                  : [['W','W'],['L','L'],['DP','DP'],['DPH','管下H']];
+  var sk = (typeof _dynSkMode !== 'undefined') && (!!_dynSkMode[tid] || !!_dynSkMode['dyntype_' + String(tid).replace(/^dyntype_/, '')]);
+  var out = [];
+  keys.forEach(function(k){
+    if (sk && /^DPH/.test(k[0])) return;               // 試掘は管下Hを使わない
+    var el = document.getElementById(pfx + '-' + k[0]);
+    if (!el) return;
+    var f = el.closest('.field');
+    if (f && f.style.display === 'none') return;
+    out.push({ el: el, f: f, name: k[1] });
+  });
+  return out;
+}
+function refreshReqFields(tid){
+  if (!tid) return;
+  _patCards(tid).forEach(function(card){
+    var pat = card.dataset.pattern;
+    var list = _reqFields(tid, pat);
+    var started = list.some(function(o){ return o.el.value !== ''; });
+    var miss = [];
+    list.forEach(function(o){
+      var empty = !(o.el.value !== '' && parseFloat(o.el.value) > 0);
+      if (o.f) { o.f.classList.add('req-field'); o.f.classList.toggle('req-ok', !empty); }
+      o.el.classList.toggle('req-miss', started && empty);
+      if (empty) miss.push(o.name);
+    });
+    var t = card.querySelector('.card-title');
+    if (!t) return;
+    var n = card.querySelector(':scope > .req-note');
+    if (started && miss.length) {
+      if (!n) { n = document.createElement('div'); n.className = 'req-note'; t.insertAdjacentElement('afterend', n); }
+      n.textContent = '⚠ 未入力：' + miss.join('・');
+    } else if (n) n.remove();
+  });
+}
+document.addEventListener('input', function(e){
+  var el = e.target;
+  if (!el || !el.id || !el.closest) return;
+  var card = el.closest('.card[data-pattern]');
+  if (!card) return;
+  var m = el.id.match(/^(.*?)(n|ns|k|ks)-(W|L|DP|DPH|DP1|DP2|DPH1)$/);
+  if (m) { try { refreshReqFields(m[1]); } catch(_) {} }
+});
+
 function clearPatternInputs(tid, pat){
   var pfx = tid + pat;
   var keys = ['W','L','DP','DPH','DP1','DP2','DPH1','DPH2','masH','masW','masL',
@@ -8831,12 +8898,12 @@ function buildDynamicTypeHTML(siteId, siteName, t) {
   <!-- 係数（オペ入力） -->
   <div class="card" id="${tid}-coef-card" style="border:1px solid rgba(96,165,250,.45);background:rgba(96,165,250,.06);margin:0 0 10px;">
     <div class="card-title" style="display:flex;align-items:center;justify-content:space-between;gap:10px;">
-      <span>⚙ 発注係数（この型だけ・空欄なら既定値）</span>
+      <span style="display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;"><span>⚙ 発注係数（この型だけ・空欄なら既定値）</span><span class="coef-badge" id="${tid}-coef-badge"></span></span>
       <button onclick="resetOpCoef('${tid}')" style="font-size:12px;padding:3px 10px;border-radius:5px;border:1px solid rgba(148,163,184,.4);background:rgba(148,163,184,.10);color:var(--text2);cursor:pointer;font-family:var(--sans);font-weight:700;flex-shrink:0;">既定に戻す</button>
     </div>
     <!-- 掘削床の状況（その日のオペ判断） -->
     <div style="margin-top:6px;">
-      <div style="font-size:13px;color:var(--text3);margin-bottom:4px;">🕳 掘削床の状況（その日の判断。砂・路盤材の入り方が変わります）</div>
+      <div class="coef-cond-lbl" style="font-size:13px;color:var(--text3);margin-bottom:4px;">🕳 掘削床の状況（その日の判断。砂・路盤材の入り方が変わります）</div>
       <div style="display:flex;flex-wrap:wrap;gap:6px;">
         ${[['firm','締まっている','乾いて固い床付け'],['normal','普通','いつもどおり'],['wet','ぬかるみ','湧水・軟弱で砂が食われる']]
           .map(([cv,cl,ct]) => `<button id="${tid}-cond-${cv}" onclick="setOpCond('${tid}','${cv}')" title="${ct}"
@@ -8853,7 +8920,7 @@ function buildDynamicTypeHTML(siteId, siteName, t) {
         ['再生砂 嵩増率','sand', '1.25', 'その日限り。ぬかるみなら大きめに。空欄＝1.25'],
         ['改良土 嵩増率','soil', '1.25', 'その日限り。空欄＝1.25'],
         ['桝（特殊部）控除 係数','mas', '本体と同じ', 'その日限り。空欄＝上の各材料の係数と同じ（従来どおり）'],
-      ].map(([lbl, key, ph, tip]) => `<div class="field">
+      ].map(([lbl, key, ph, tip]) => `<div class="field${['rc','rm','sand','soil'].indexOf(key) >= 0 ? ' coef-day' : ''}">
         <label style="font-size:13px;" title="${tip}">${lbl}</label>
         <input type="number" min="0.01" step="0.01" id="${tid}-coef-${key}" placeholder="${ph}" title="${tip}"
           onchange="setOpCoef('${tid}','${key}',this.value)"
@@ -9285,15 +9352,24 @@ function renderOpCoefNote(tid){
   }
   note.innerHTML = h;
 
-  // 状況チップの選択表示
+  // 状況チップの選択表示（未選択のあいだは黄色で「選んでください」を示す）
+  const _need = !op.cond;
   OP_CONDS.forEach(function(a){
     const b = document.getElementById(_opDomId(key, '-cond-' + a[0]));
     if (!b) return;
     const on = (op.cond === a[0]);
-    b.style.background  = on ? 'rgba(96,165,250,.25)' : 'var(--surface2)';
-    b.style.borderColor = on ? 'var(--accent)' : 'var(--border)';
-    b.style.color       = on ? '#bfdbfe' : 'var(--text2)';
+    b.style.background  = on ? 'rgba(96,165,250,.25)' : (_need ? 'rgba(245,158,11,.14)' : 'var(--surface2)');
+    b.style.borderColor = on ? 'var(--accent)' : (_need ? '#f59e0b' : 'var(--border)');
+    b.style.color       = on ? '#bfdbfe' : (_need ? '#fde68a' : 'var(--text2)');
   });
+  // 係数カード全体：未確認＝オレンジ枠「⚠ 今日の確認が必要」／確認済み＝緑枠
+  //   作業日が変わって係数が外れると cond も消えるので、自動で未確認に戻る。
+  const card  = document.getElementById(_opDomId(key, '-coef-card'));
+  const badge = document.getElementById(_opDomId(key, '-coef-badge'));
+  if (card) { card.classList.toggle('coef-need', _need); card.classList.toggle('coef-ok', !_need); }
+  if (badge) badge.textContent = _need
+    ? '⚠ 今日の確認が必要：掘削床の状況を選んでください'
+    : '✓ 確認済み（' + _opCondLabel(op.cond) + (op.date ? '・' + op.date : '') + '）';
 }
 
 function resetOpCoef(tid){
@@ -9458,6 +9534,7 @@ function bindDynamicCalc(tid, typeConf) {
     try { applyPatternFilter(tid); } catch(e) {}
     try { renderDigitWarn(tid); } catch(e) {}
     try { renderOpCoefNote(tid); } catch(e) {}
+    try { refreshReqFields(tid); } catch(e) {}
   };
   _typeUpdateFns[tid] = updateAndSum;
 
