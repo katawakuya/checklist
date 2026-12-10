@@ -475,8 +475,9 @@ function forceReload(){
   .coef-badge { display:inline-block; font-size:13px; font-weight:800; padding:3px 10px; border-radius:12px; line-height:1.4; }
   .coef-need { border:2px solid #f59e0b !important; background:rgba(245,158,11,.07) !important; box-shadow:0 0 0 3px rgba(245,158,11,.12); }
   .coef-need .coef-badge { background:rgba(245,158,11,.2); color:#fbbf24; border:1px solid rgba(245,158,11,.6); }
-  .coef-need .coef-day input { border:2px solid #f59e0b !important; background:rgba(245,158,11,.12) !important; }
-  .coef-need .coef-cond-lbl { color:#fbbf24 !important; font-weight:800; }
+  .coef-condneed .coef-day input, .coef-winneed .coef-win input { border:2px solid #f59e0b !important; background:rgba(245,158,11,.12) !important; }
+  .coef-winneed .coef-win label, .coef-winneed .coef-win-hint { color:#fbbf24 !important; font-weight:800; }
+  .coef-condneed .coef-cond-lbl { color:#fbbf24 !important; font-weight:800; }
   .coef-ok { border:2px solid rgba(34,197,94,.65) !important; background:rgba(34,197,94,.05) !important; }
   .coef-ok .coef-badge { background:rgba(34,197,94,.16); color:#4ade80; border:1px solid rgba(34,197,94,.5); }
 
@@ -8914,17 +8915,18 @@ function buildDynamicTypeHTML(siteId, siteName, t) {
 
     <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:8px;margin-top:10px;">
       ${[
-        ['❄ 冬季係数（AS）','winterAS', '1.00', 'AS合材のみ。季節で決める値なので日付をまたいでも残ります。空欄＝1.00（掛けない）'],
+        ['❄ 冬季係数（AS）','winterAS', '未入力', 'AS合材のみ。季節で決める値なので日付をまたいでも残ります。空欄＝1.00（掛けない）'],
         ['RC 嵩増率','rc',   '1.25', 'その日限り。空欄＝1.25'],
         ['RM 嵩増率','rm',   '1.25', 'その日限り。空欄＝1.25'],
         ['再生砂 嵩増率','sand', '1.25', 'その日限り。ぬかるみなら大きめに。空欄＝1.25'],
         ['改良土 嵩増率','soil', '1.25', 'その日限り。空欄＝1.25'],
         ['桝（特殊部）控除 係数','mas', '本体と同じ', 'その日限り。空欄＝上の各材料の係数と同じ（従来どおり）'],
-      ].map(([lbl, key, ph, tip]) => `<div class="field${['rc','rm','sand','soil'].indexOf(key) >= 0 ? ' coef-day' : ''}">
+      ].map(([lbl, key, ph, tip]) => `<div class="field${['rc','rm','sand','soil'].indexOf(key) >= 0 ? ' coef-day' : ''}${key === 'winterAS' ? ' coef-win' : ''}">
         <label style="font-size:13px;" title="${tip}">${lbl}</label>
         <input type="number" min="0.01" step="0.01" id="${tid}-coef-${key}" placeholder="${ph}" title="${tip}"
           onchange="setOpCoef('${tid}','${key}',this.value)"
           style="background:var(--surface2);border:1px solid var(--border);border-radius:6px;color:var(--text);padding:6px 8px;font-size:16px;width:100%;">
+        ${key === 'winterAS' ? '<div class="coef-win-hint" style="font-size:12px;color:var(--text3);margin-top:3px;line-height:1.4;">補正なしのときは「1.00」と入力</div>' : ''}
       </div>`).join('')}
     </div>
     <div id="${tid}-coef-note" style="margin-top:8px;font-size:13px;color:var(--text3);line-height:1.6;"></div>
@@ -9353,23 +9355,49 @@ function renderOpCoefNote(tid){
   note.innerHTML = h;
 
   // 状況チップの選択表示（未選択のあいだは黄色で「選んでください」を示す）
-  const _need = !op.cond;
+  const _condNeed = !op.cond;
+  // 11月〜3月（作業日で判定）は冬季係数の入力を必須にする。補正なしでも 1.00 と入れてもらう。
+  const _wd = _opWorkDate(key) || _todayISO();
+  const _wm = parseInt(String(_wd).slice(5, 7), 10);
+  const _winPeriod = (_wm >= 11 || _wm <= 3);
+  const _winSet = (_opWinter[key] != null && _opWinter[key] > 0);
+  const _winNeed = _winPeriod && !_winSet;
+  const _need = _condNeed || _winNeed;
   OP_CONDS.forEach(function(a){
     const b = document.getElementById(_opDomId(key, '-cond-' + a[0]));
     if (!b) return;
     const on = (op.cond === a[0]);
-    b.style.background  = on ? 'rgba(96,165,250,.25)' : (_need ? 'rgba(245,158,11,.14)' : 'var(--surface2)');
-    b.style.borderColor = on ? 'var(--accent)' : (_need ? '#f59e0b' : 'var(--border)');
-    b.style.color       = on ? '#bfdbfe' : (_need ? '#fde68a' : 'var(--text2)');
+    b.style.background  = on ? 'rgba(96,165,250,.25)' : (_condNeed ? 'rgba(245,158,11,.14)' : 'var(--surface2)');
+    b.style.borderColor = on ? 'var(--accent)' : (_condNeed ? '#f59e0b' : 'var(--border)');
+    b.style.color       = on ? '#bfdbfe' : (_condNeed ? '#fde68a' : 'var(--text2)');
   });
   // 係数カード全体：未確認＝オレンジ枠「⚠ 今日の確認が必要」／確認済み＝緑枠
   //   作業日が変わって係数が外れると cond も消えるので、自動で未確認に戻る。
   const card  = document.getElementById(_opDomId(key, '-coef-card'));
   const badge = document.getElementById(_opDomId(key, '-coef-badge'));
-  if (card) { card.classList.toggle('coef-need', _need); card.classList.toggle('coef-ok', !_need); }
-  if (badge) badge.textContent = _need
-    ? '⚠ 今日の確認が必要：掘削床の状況を選んでください'
-    : '✓ 確認済み（' + _opCondLabel(op.cond) + (op.date ? '・' + op.date : '') + '）';
+  if (card) {
+    card.classList.toggle('coef-need', _need); card.classList.toggle('coef-ok', !_need);
+    card.classList.toggle('coef-condneed', _condNeed); card.classList.toggle('coef-winneed', _winNeed);
+  }
+  if (badge) {
+    const _todo = [];
+    if (_condNeed) _todo.push('掘削床の状況を選んでください');
+    if (_winNeed)  _todo.push('冬季係数を入力してください');
+    badge.textContent = _need
+      ? '⚠ 今日の確認が必要：' + _todo.join('・')
+      : '✓ 確認済み（' + _opCondLabel(op.cond) + (op.date ? '・' + op.date : '')
+        + (_winPeriod ? '・冬季' + Number(r.winterAS).toFixed(2) : '') + '）';
+  }
+  // 冬季期間の案内（未入力のとき）と、期間外に冬季係数が残っているときの注意
+  let _wh = '';
+  if (_winNeed) {
+    _wh = '<div style="margin-top:6px;padding:6px 9px;border-radius:6px;border:1px solid rgba(245,158,11,.6);background:rgba(245,158,11,.12);color:#fbbf24;font-weight:700;">'
+        + '❄ 冬季期間（11月〜3月）：冬季係数を入力してください（補正なしなら 1.00 と入力）</div>';
+  } else if (!_winPeriod && r.winterAS !== 1) {
+    _wh = '<div style="margin-top:6px;padding:6px 9px;border-radius:6px;border:1px solid rgba(234,179,8,.45);background:rgba(234,179,8,.10);color:var(--yellow);">'
+        + '⚠ 冬季期間（11月〜3月）外ですが、冬季係数 ' + _fxN(r.winterAS) + ' が入っています。不要なら消してください。</div>';
+  }
+  if (_wh) note.insertAdjacentHTML('afterbegin', _wh);
 }
 
 function resetOpCoef(tid){
