@@ -456,6 +456,7 @@ function forceReload(){
   .has-fx.fx-open .fx-box, body.fx-all .has-fx .fx-box { display:block; }
   .rchip.fx-open, body.fx-all .rchip.has-fx { flex-basis:100%; }
   .summary-item.fx-open, body.fx-all .summary-item.has-fx { grid-column:1/-1; }
+  .fx-wide.fx-open, body.fx-all .fx-wide.has-fx { flex-basis:100%; }
   .fx-all-bar {
     display:flex; align-items:center; gap:10px; margin:6px 0; padding:8px 12px;
     background:rgba(79,142,247,.07); border:1px solid rgba(79,142,247,.3); border-radius:8px;
@@ -4455,8 +4456,9 @@ function renderAllTypesSummary(){
       });
       // 材料名ごとに合計（型ごとに材料名が違っても自動で列が増える）
       mats.forEach(function(m){
-        if (!sum[m.name]) sum[m.name] = { val: 0, unit: m.unit };
+        if (!sum[m.name]) sum[m.name] = { val: 0, unit: m.unit, parts: [] };
         sum[m.name].val += m.val;
+        sum[m.name].parts.push(label + '・' + (_ALL_PAT_LABEL[pat] || pat) + (hEl && hEl.value ? '（' + hEl.value + '）' : '') + ' ' + m.val.toFixed(3));
       });
     });
   });
@@ -4520,10 +4522,13 @@ function renderAllTypesSummary(){
     + matCols.map(function(n){
         var v = (sum[n] && sum[n].val) || 0;
         if (!(v > 0)) return '';
-        return '<div style="background:rgba(34,197,94,.08);border:1px solid rgba(34,197,94,.3);border-radius:8px;padding:10px 14px;min-width:150px;">'
-          + '<div style="color:var(--text2);font-size:13px;margin-bottom:3px;">' + esc(n) + '</div>'
+        return '<div class="fx-wide has-fx" data-fxk="' + esc(n) + '" style="background:rgba(34,197,94,.08);border:1px solid rgba(34,197,94,.3);border-radius:8px;padding:10px 14px;min-width:150px;">'
+          + '<div style="color:var(--text2);font-size:13px;margin-bottom:3px;">' + esc(n) + _FX_BTN + '</div>'
           + '<div style="font-family:var(--mono);font-size:21px;font-weight:700;color:' + _matColor(n) + ';">'
-          + v.toFixed(3) + ' <span style="font-size:13px;">' + unitOf(n) + '</span></div></div>';
+          + v.toFixed(3) + ' <span style="font-size:13px;">' + unitOf(n) + '</span></div>'
+          + _fxBox({ f: (sum[n].parts || []).join(' + ') + ' = ' + v.toFixed(3) + unitOf(n),
+                     notes: ['各カードの値は、その型タブのパターンカードのⓘで式を確認できます', 'AS は層の厚み比で按分した値'] })
+          + '</div>';
       }).join('')
     + '</div>';
   if (anyHon) {
@@ -4531,6 +4536,7 @@ function renderAllTypesSummary(){
           + '※ 仮復旧と本復旧は路盤構成が異なります。上表の「仮/本」列で内訳を確認してください。</div>';
   }
   body.innerHTML = html;
+  _fxRestore(body);
 }
 
 function renderTotal(typeKey) {
@@ -9109,7 +9115,7 @@ function buildDynamicTypeHTML(siteId, siteName, t) {
       </div>` : ''}
       <div style="background:rgba(79,142,247,0.08);border:1px solid rgba(79,142,247,0.3);border-radius:8px;padding:10px 14px;min-width:200px;">
         <div style="font-size:13px;font-weight:700;color:var(--accent);letter-spacing:0.5px;margin-bottom:6px;">📋 配管シート</div>
-        <div id="${t.key}-dyn-pipesheet-formula" style="font-size:14px;color:var(--text3);margin-bottom:4px;">GL−（= ${pipeCoeff} + DP）</div>
+        <div id="${t.key}-dyn-pipesheet-formula" style="font-size:14px;color:var(--text3);margin-bottom:4px;">GL−（= DP − ${pipeCoeff}）</div>
         <div id="${t.key}-dyn-pipesheet" style="font-family:var(--mono);font-size:20px;font-weight:700;color:var(--accent);">GL − ― m</div>
       </div>
     </div>
@@ -9676,6 +9682,9 @@ function updateDynCutoff(tid, typeConf) {
   const pipesheetEl = document.getElementById(`${typeConf.key}-dyn-pipesheet`);
   if (!isNaN(dp) && dp > 0) {
     if (cutoffEl) cutoffEl.textContent = `GL − ${(dp - 0.1).toFixed(3)} m（${getIsoilLabel(tid)}↑ / 再生砂↓）`;
+    if (cutoffEl) cutoffEl.title = `DP ${dp.toFixed(3)} − 0.1 = ${(dp - 0.1).toFixed(3)}`;
+    { const _cf = cutoffEl && cutoffEl.previousElementSibling;
+      if (_cf && /DP − 0\.1/.test(_cf.textContent)) _cf.textContent = `H = GL−（ = DP ${dp.toFixed(3)} − 0.1 = ${(dp - 0.1).toFixed(3)}）`; }
     if (pipesheetEl) {
       const rawPipe = dp - pipeCoeff;
       // checklist同様のルール: 配管シートが路盤構成内に入る場合は路盤最下端まで深くする
@@ -9690,13 +9699,15 @@ function updateDynCutoff(tid, typeConf) {
       const formulaEl = document.getElementById(`${typeConf.key}-dyn-pipesheet-formula`);
       if (formulaEl) {
         formulaEl.textContent = _inRb
-          ? `GL−（= ${pipeCoeff} + DP → 路盤内のため ${(_rbCapH*1000).toFixed(0)}mm最下端）`
-          : `GL−（= ${pipeCoeff} + DP）`;
+          ? `GL−（= DP ${dp.toFixed(3)} − ${pipeCoeff} = ${rawPipe.toFixed(3)} → 路盤内のため ${(_rbCapH*1000).toFixed(0)}mm最下端）`
+          : `GL−（= DP ${dp.toFixed(3)} − ${pipeCoeff} = ${rawPipe.toFixed(3)}）`;
       }
       pipesheetEl.textContent = `GL − ${pipesheet} m`;
     }
   } else {
     if (cutoffEl) cutoffEl.textContent = 'GL − ― m';
+    { const _cf = cutoffEl && cutoffEl.previousElementSibling;
+      if (_cf && /DP/.test(_cf.textContent)) _cf.textContent = 'H = GL−（ = DP − 0.1）'; }
     if (pipesheetEl) pipesheetEl.textContent = 'GL − ― m';
   }
 }
@@ -12217,11 +12228,21 @@ function calcHonpukyu() {
   var haizaiRoad_m3  = haizaiAntei_m3 + haizaiRM30_m3 + haizaiRC40_m3;
 
   var fmt = function(v) { return (Math.round(v * 100) / 100).toFixed(2); };
-  var add = function(label, val, unit, accent, dimmed) {
+  var add = function(label, val, unit, accent, dimmed, fx) {
     var cls = accent ? ' accent' : '';
     var sty = dimmed ? 'opacity:0.75;' : '';
-    return '<div class="summary-item'+cls+'" style="'+sty+'"><div class="s-label">'+label+'</div><div class="s-val">'+fmt(val)+'<span class="s-unit"> '+unit+'</span></div></div>';
+    if (fx) cls += ' has-fx" data-fxk="' + _fxEsc(label);
+    return '<div class="summary-item'+cls+'" style="'+sty+'"><div class="s-label">'+label+(fx ? _FX_BTN : '')+'</div><div class="s-val">'+fmt(val)+'<span class="s-unit"> '+unit+'</span></div>'+_fxBox(fx)+'</div>';
   };
+  // ── 計算式（ⓘ）──
+  var n_ = _fxN, f2 = fmt;
+  var fxH  = { f: 'ceil（D ' + n_(D) + ' × 0.3 ÷ 0.05）× 0.05 = ' + f2(H) + 'm', notes: ['三分勾配の影響幅を5cm単位で切り上げ'] };
+  var fxWf = { f: 'W ' + n_(W) + ' + 2 × H ' + f2(H) + ' + 2 × AS片側 ' + n_(AS) + ' = ' + f2(W_full) + 'm' };
+  var fxWb = { f: 'W ' + n_(W) + ' + 2 × H ' + f2(H) + ' = ' + f2(W_base) + 'm' };
+  var fxAf = { f: '幅 ' + f2(W_full) + 'm × L ' + n_(L) + 'm = ' + f2(A_full) + '㎡' };
+  var fxAb = { f: '幅 ' + f2(W_base) + 'm × L ' + n_(L) + 'm = ' + f2(A_base) + '㎡' };
+  var asN = 'AS係数 ' + AS_ORDER_PER_M3 + 't/m³ = 0.123t/㎡（厚5cm）÷ 0.05m（固定）';
+  var vf = function(A, An, t, c, v, u, note){ return { f: An + ' ' + f2(A) + '㎡ × 厚 ' + t + 'm × ' + c + ' = ' + f2(v) + u, notes: note ? [note] : [] }; };
   var sep = function(title, color) {
     return '<div style="grid-column:1/-1;margin:10px 0 4px;padding:6px 10px;background:'+color+';border-radius:6px;font-size:14px;font-weight:700;color:#fff;letter-spacing:0.5px;">'+title+'</div>';
   };
@@ -12232,33 +12253,34 @@ function calcHonpukyu() {
   html += sep('📐 施工寸法', 'rgba(99,102,241,0.75)');
   html += add('延長 L', L, 'm', false);
   html += add('掘削幅 W', W, 'm', false);
-  html += add('影響幅 H（三分勾配）', H, 'm', false);
+  html += add('影響幅 H（三分勾配）', H, 'm', false, false, fxH);
   html += add('(上層+下層) AS 片側', AS, 'm', false);
-  html += add('表層・基層・安定処理 幅', W_full, 'm', true);
-  html += add('RM-30・RC-40 幅', W_base, 'm', false);
-  html += add('表層・基層・安定処理 面積', A_full, 'm²', false);
-  html += add('RM-30・RC-40 面積', A_base, 'm²', false);
+  html += add('表層・基層・安定処理 幅', W_full, 'm', true, false, fxWf);
+  html += add('RM-30・RC-40 幅', W_base, 'm', false, false, fxWb);
+  html += add('表層・基層・安定処理 面積', A_full, 'm²', false, false, fxAf);
+  html += add('RM-30・RC-40 面積', A_base, 'm²', false, false, fxAb);
 
   // ── 発注数量 ──
   html += sep('📦 発注数量（本復旧）', 'rgba(79,142,247,0.75)');
-  html += add('表層 再生密粒度AS（50mm）', hyoso_ton, 't', true);
-  html += add('基層 再生粗粒度AS（50mm）', kiso_ton, 't', true);
-  html += add('安定処理 再生瀝青安定（100mm）', antei_m3, 'm³', false);
-  html += add('再生粒度調整砕石 RM-30（150mm）', rm30_m3, 'm³', false);
-  html += add('再生クラッシャラン RC-40（250mm）', rc40_m3, 'm³', true);
+  html += add('表層 再生密粒度AS（50mm）', hyoso_ton, 't', true, false, vf(A_full, '面積', 0.05, AS_ORDER_PER_M3, hyoso_ton, 't', asN));
+  html += add('基層 再生粗粒度AS（50mm）', kiso_ton, 't', true, false, vf(A_full, '面積', 0.05, AS_ORDER_PER_M3, kiso_ton, 't', asN));
+  html += add('安定処理 再生瀝青安定（100mm）', antei_m3, 'm³', false, false, vf(A_full, '面積', 0.10, '嵩増 ' + WASTE_RB_BULK, antei_m3, 'm³', '嵩増率 1.25 は固定値'));
+  html += add('再生粒度調整砕石 RM-30（150mm）', rm30_m3, 'm³', false, false, vf(A_base, '面積', 0.15, '嵩増 ' + WASTE_RB_BULK, rm30_m3, 'm³', '嵩増率 1.25 は固定値'));
+  html += add('再生クラッシャラン RC-40（250mm）', rc40_m3, 'm³', true, false, vf(A_base, '面積', 0.25, '嵩増 ' + WASTE_RB_BULK, rc40_m3, 'm³', '嵩増率 1.25 は固定値'));
 
   // ── 廃材数量 ──
   html += sep('🗑️ 廃材数量', 'rgba(124,58,237,0.75)');
-  html += add('廃材AS（表層+基層 100mm）', haizaiAS_ton, 't', false);
-  html += add('廃材 安定処理（100mm）', haizaiAntei_m3, 'm³', false);
-  html += add('廃材 RM-30（150mm）', haizaiRM30_m3, 'm³', false);
-  html += add('廃材 RC-40（250mm）', haizaiRC40_m3, 'm³', false);
-  html += add('廃路盤材合計（安定+RM+RC）', haizaiRoad_m3, 'm³', true);
+  html += add('廃材AS（表層+基層 100mm）', haizaiAS_ton, 't', false, false, vf(A_full, '面積', 0.10, '密度 ' + AS_DENSITY + ' × 嵩増 ' + WASTE_AS_BULK, haizaiAS_ton, 't', '廃材は実体積の重さ（固定値）'));
+  html += add('廃材 安定処理（100mm）', haizaiAntei_m3, 'm³', false, false, vf(A_full, '面積', 0.10, '嵩増 ' + WASTE_RB_BULK, haizaiAntei_m3, 'm³'));
+  html += add('廃材 RM-30（150mm）', haizaiRM30_m3, 'm³', false, false, vf(A_base, '面積', 0.15, '嵩増 ' + WASTE_RB_BULK, haizaiRM30_m3, 'm³'));
+  html += add('廃材 RC-40（250mm）', haizaiRC40_m3, 'm³', false, false, vf(A_base, '面積', 0.25, '嵩増 ' + WASTE_RB_BULK, haizaiRC40_m3, 'm³'));
+  html += add('廃路盤材合計（安定+RM+RC）', haizaiRoad_m3, 'm³', true, false, { f: '安定 ' + f2(haizaiAntei_m3) + ' + RM ' + f2(haizaiRM30_m3) + ' + RC ' + f2(haizaiRC40_m3) + ' = ' + f2(haizaiRoad_m3) + 'm³' });
 
   html += '</div>';
   html += '<div style="margin-top:8px;font-size:12px;color:var(--text2);">※ AS発注：5cm＝0.123t/㎡（'+AS_ORDER_PER_M3+'t/m³）　AS廃材：密度'+AS_DENSITY+'t/m³ × 嵩増'+WASTE_AS_BULK+'　路盤材：嵩増'+WASTE_RB_BULK+'</div>';
 
   container.innerHTML = html;
+  _fxRestore(container);
 }
 
 function saveHonpukyuRecord() {
