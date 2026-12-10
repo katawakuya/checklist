@@ -453,6 +453,7 @@ function forceReload(){
   }
   .fx-box .fx-f { font-family:var(--mono); font-size:14px; font-weight:600; color:var(--text); }
   .fx-box .fx-n { font-size:12.5px; color:var(--text3); }
+  .fx-box .fx-sub { font-size:13px; font-weight:500; color:var(--text2); padding-left:8px; border-left:2px solid rgba(79,142,247,.4); margin:3px 0; }
   .has-fx.fx-open .fx-box, body.fx-all .has-fx .fx-box { display:block; }
   .rchip.fx-open, body.fx-all .rchip.has-fx { flex-basis:100%; }
   .summary-item.fx-open, body.fx-all .summary-item.has-fx { grid-column:1/-1; }
@@ -3614,6 +3615,7 @@ function _fxBox(fx) {
   if (!fx) return '';
   if (typeof fx === 'string') fx = { f: fx };
   return '<div class="fx-box"><div class="fx-f">' + _fxEsc(fx.f) + '</div>'
+    + (fx.lines || []).filter(Boolean).map(function(l){ return '<div class="fx-f fx-sub">' + _fxEsc(l) + '</div>'; }).join('')
     + (fx.notes || []).filter(Boolean).map(function(n){ return '<div class="fx-n">・' + _fxEsc(n) + '</div>'; }).join('')
     + '</div>';
 }
@@ -9844,10 +9846,21 @@ function renderDynTotal(tid, typeConf) {
   const _patNote = '各パターンの式は、パターンカードの同じ項目のⓘで確認できます';
   // 各パターンの値を足し合わせる式
   const _fxSum = (key, unit) => {
-    const parts = [];
-    results.forEach((r, i) => { if (r && Math.abs(r[key] || 0) > 1e-9) parts.push(_PL[patterns[i].slice(String(tid).length)] + ' ' + fmt(r[key])); });
+    const parts = [], lines = [], notes = [];
+    results.forEach((r, i) => {
+      if (!r) return;   // 0 のパターンも、なぜ 0 かが分かるよう式を出す
+      const pl = _PL[patterns[i].slice(String(tid).length)];
+      parts.push(pl + ' ' + fmt(r[key]));
+      const pf = r._fx && r._fx[key];
+      if (pf) {
+        lines.push(pl + ': ' + pf.f);
+        (pf.notes || []).forEach(n => { if (n && notes.indexOf(n) < 0) notes.push(n); });
+      }
+    });
     if (!parts.length) return { f: '入力済みのパターンなし = 0' + unit, notes: [] };
-    return { f: parts.join(' + ') + ' = ' + fmt(s[key]) + unit, notes: [_patNote] };
+    // パターンが1つなら、その代入式そのものを出す
+    if (parts.length === 1 && lines.length === 1) return { f: lines[0].replace(/^[^:]+: /, ''), notes: notes };
+    return { f: parts.join(' + ') + ' = ' + fmt(s[key]) + unit, lines: lines, notes: notes };
   };
   const _A = (v) => _fxN(v) + '㎡';
   const _areaNote = '面積 = Σ（各パターンの W × L）= ' + _A(totalWL);
@@ -9887,9 +9900,9 @@ function renderDynTotal(tid, typeConf) {
     const _dtpairs = [];
     const _fxS = _fxSum('asTon密粒', 't'), _fxB = _fxSum('asTon粗粒', 't');
     for (const layer of _sL) { const lTon = _tS>0?s.asTon密粒*(layer.t||0)/_tS:0; _dtpairs.push({name:getAsLayerName(layer)||'AS層', ton:lTon,
-      fx:{ f:'表層AS計 ' + fmt(s.asTon密粒) + 't × 層厚 ' + (layer.t||0) + 'mm ÷ 表層合計厚 ' + _tS + 'mm = ' + fmt(lTon) + 't', notes:['表層AS計 = ' + _fxS.f, _patNote] }}); }
+      fx:{ f:'表層AS計 ' + fmt(s.asTon密粒) + 't × 層厚 ' + (layer.t||0) + 'mm ÷ 表層合計厚 ' + _tS + 'mm = ' + fmt(lTon) + 't', lines:['表層AS計 = ' + _fxS.f].concat(_fxS.lines || []), notes:_fxS.notes }}); }
     for (const layer of _bL) { const lTon = _tB>0?s.asTon粗粒*(layer.t||0)/_tB:0; _dtpairs.push({name:getAsLayerName(layer)||'AS層', ton:lTon,
-      fx:{ f:'基層AS計 ' + fmt(s.asTon粗粒) + 't × 層厚 ' + (layer.t||0) + 'mm ÷ 基層合計厚 ' + _tB + 'mm = ' + fmt(lTon) + 't', notes:['基層AS計 = ' + _fxB.f, _patNote] }}); }
+      fx:{ f:'基層AS計 ' + fmt(s.asTon粗粒) + 't × 層厚 ' + (layer.t||0) + 'mm ÷ 基層合計厚 ' + _tB + 'mm = ' + fmt(lTon) + 't', lines:['基層AS計 = ' + _fxB.f].concat(_fxB.lines || []), notes:_fxB.notes }}); }
     // Render with subtotals for consecutive same-name groups
     let _di = 0;
     while (_di < _dtpairs.length) {
