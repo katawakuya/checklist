@@ -305,6 +305,15 @@ main{padding:10px 14px 90px;}
 .diagram-img{width:100%;display:block;border-radius:0 0 8px 8px;border:1px solid #bfdbfe;border-top:none;}
 .diagram-noimg{text-align:center;color:var(--text3);font-size:16px;padding:16px;background:#f9fafb;border:1px solid var(--border);border-top:none;border-radius:0 0 8px 8px;}
 .btn-close-diag{background:none;border:1px solid rgba(255,255,255,.4);color:rgba(255,255,255,.9);border-radius:4px;font-size:14px;padding:2px 8px;cursor:pointer;}
+
+/* 計算式（ⓘ） */
+.ck-fx { margin-top:4px; }
+.ck-fx .fx-btn { font-size:13px; padding:3px 10px; border-radius:14px; border:1px solid #93c5fd; background:#eff6ff; color:#1d4ed8; cursor:pointer; font-weight:700; }
+.ck-fx.fx-open .fx-btn { background:#1d4ed8; color:#fff; }
+.ck-fx .fx-box { display:none; margin-top:5px; padding:7px 10px; border-radius:6px; background:#f8fafc; border:1px dashed #93c5fd; font-size:13px; line-height:1.6; color:#334155; overflow-wrap:anywhere; user-select:text; -webkit-user-select:text; cursor:auto; }
+.ck-fx.fx-open .fx-box { display:block; }
+.ck-fx .fx-f { font-family:ui-monospace,Menlo,Consolas,monospace; font-weight:600; color:#0f172a; }
+.ck-fx .fx-n { font-size:12.5px; color:#64748b; }
 </style>
 <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-app-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-firestore-compat.js"></script>
@@ -2546,6 +2555,7 @@ function _ckTopCompactLayers(topGL, thickness, name, maxStep) {
     // n>1: 「1/2回 t=125mm」形式; n=1: 「t=250mm」形式
     var dimNote = n > 1 ? '（' + (n-i) + '/' + n + '回　t=' + tEachLabel + 'mm）' : '（t=' + tTotalLabel + 'mm）';
     layers.push({ dim: 'GL-' + gl.toFixed(3) + 'm' + dimNote, n: '仮復旧　' + name });
+    _ckRegDim('GL-' + gl.toFixed(3) + 'm' + dimNote, topGL, thickness, n, tEach, maxT, n - i);
   }
   return layers;
 }
@@ -3074,6 +3084,7 @@ function buildChecklistFromPreset(presetType){
         dim: 'GL-' + gl.toFixed(3) + 'm' + dimNote,
         n: '仮復旧　' + name
       };
+      _ckRegDim(_item.dim, topGL, thickness, n, tEach, maxT, n - i);
       if (note) _item.note = note;
       layers.push(_item);
     }
@@ -6167,6 +6178,12 @@ function renderSection(sec, si, isHon){
     var gt = item.glType || '';
     // 埋設シート敷設の直後に中間転圧が続く場合は1行に統合表示（深さ順インターリーブ）
     var _comboPair = (gt === 'sheet' && sec.items[ii+1] && sec.items[ii+1].glType === 'midList');
+    // 計算式（ⓘ）の種類
+    var _fxKind = gt==='mizu' ? 'mizu' : _comboPair ? 'combo' : gt==='sheet' ? 'sheet' : gt==='midList' ? 'mid'
+                : gt==='roadbedChg' ? 'rbchg' : gt==='paveThick' ? 'pave' : gt==='yuka' ? 'yuka' : item.gl==='mid' ? 'bh'
+                : (item.dim && _ckDimFx[item.dim]) ? 'static' : '';
+    var _fxSlot = '';
+    try { _fxSlot = _fxKind ? _ckFxSlot(k, _fxKind, item) : ''; } catch(e) { _fxSlot = ''; }
 
     if(gt === 'mizu'){
       tags = '<div class="tags"><div class="tag-mizu" data-item-k="'+k+'"></div></div>';
@@ -6431,7 +6448,7 @@ function renderSection(sec, si, isHon){
           '<div class="cname"'+(_isExpandItem?' style="padding-left:'+_expPL+'"':'')+'>'+(_comboPair ? '埋設シート・中間転圧' : ((item._rbExpanded || item._locMask) ? (item.n||'').replace(/^(?:仮復旧工|本復旧工|仮復旧|本復旧)[　 ]+/,'') : item.n))+'</div>' +
           _kbnInfoRow +
           (item.dim && !item._rbExpanded && !item._locMask ? '<div class="cdim"'+(_isExpandItem?' style="padding-left:'+_expPL+'"':'')+'>'+item.dim+'</div>':'') +
-          tags + ((_isExpandItem && item._rbExpanded && noteHtml) ? noteHtml.replace(/^<div /,'<div style="padding-left:'+_expPL+'" ') : noteHtml) + (_isExpandItem ? '' : _sheetNotes) + (_isExpandItem ? '' : _gl1Notes) + _rbStepNotes +
+          tags + _fxSlot + ((_isExpandItem && item._rbExpanded && noteHtml) ? noteHtml.replace(/^<div /,'<div style="padding-left:'+_expPL+'" ') : noteHtml) + (_isExpandItem ? '' : _sheetNotes) + (_isExpandItem ? '' : _gl1Notes) + _rbStepNotes +
           (_comboPair ? '<div class="combo-mid-note"></div>' : '') +
           _irrNoteHTML(k) +
         '</div>' +
@@ -6460,6 +6477,7 @@ function renderSection(sec, si, isHon){
           '<div class="cname">'+(_comboPair ? '埋設シート・中間転圧' : (_isHonRbChip ? _honCnameShort : item.n))+'</div>' +
           (!_isHonRbChip && item.dim && gt!=='roadbedChg' ? '<div class="cdim">'+item.dim+'</div>':'') +
           (_isHonRbChip ? _honRbChipHtml : tags) +
+          _fxSlot +
           noteHtml +
           (_comboPair ? '<div class="combo-mid-note"></div>' : '') +
           _irrNoteHTML(k) +
@@ -7210,6 +7228,154 @@ function saveDpDphToMaster(){
     alert('✅ No.'+num+' の DP/管下H をローカルに保存しました（Firestore未接続）');
     loadHata();
   }
+}
+
+// =====================================================================
+// 計算式の表示（ⓘ）— 発注計算と同じ見せ方
+//   GL値・床付け・BH掘削などの計算値に、式と代入値・値の出どころを添える。
+//   計算そのものは recalcGL のまま。ここは表示だけ。
+// =====================================================================
+var _ckFxLast = null;          // 直近の recalcGL の値（再描画時にも式を出すため）
+var _ckFxOpen = {};            // 開いている ⓘ（再描画後も開いたまま）
+var _ckDimFx  = {};            // 路盤転圧の GL 表示 → 式（compactLayers で登録）
+function _ckFxEsc(s){ return String(s == null ? '' : s).replace(/[&<>"']/g, function(c){ return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]; }); }
+function _ckN(v){ return (Math.abs(+v || 0)).toFixed(3); }
+function _ckRegDim(dim, topGL, thickness, n, tEach, step, idx){
+  try {
+    var gl = parseFloat((topGL + thickness - tEach * idx).toFixed(4));
+    _ckDimFx[dim] = {
+      f: 'GL-（層の上端 ' + _ckN(topGL) + ' + 層厚 ' + _ckN(thickness) + ' − 1回厚 ' + _ckN(tEach) + ' × ' + idx + '）= GL-' + _ckN(gl) + 'm',
+      notes: [
+        '層厚 ' + Math.round(thickness*1000) + 'mm を 撒き出し上限 ' + Math.round(step*1000) + 'mm（現場ルール・路盤の既定）以内で ' + n + '回に等分（1回 ' + Math.round(tEach*1000) + 'mm）',
+        '転圧写真はその回の上端で撮る（下の回から順に）',
+        '層の上端・層厚は路盤マスタの路盤構成から'
+      ]
+    };
+  } catch(e) {}
+}
+function _ckFxBox(fx){
+  if(!fx) return '';
+  var lines = fx.lines || (fx.f ? [fx.f] : []);
+  if(!lines.length) return '';
+  return '<div class="fx-box">' + lines.map(function(l){ return '<div class="fx-f">' + _ckFxEsc(l) + '</div>'; }).join('')
+    + (fx.notes || []).filter(Boolean).map(function(n){ return '<div class="fx-n">・' + _ckFxEsc(n) + '</div>'; }).join('') + '</div>';
+}
+// 項目の HTML に差し込む ⓘ（kind: 計算の種類。static は dim の式）
+function _ckFxSlot(k, kind, item){
+  var fx = kind === 'static' ? _ckDimFx[item && item.dim] : _ckFxCalc(kind, item);
+  if(!fx && kind === 'static') return '';
+  var key = k + '|' + kind;
+  return '<div class="ck-fx' + (_ckFxOpen[key] ? ' fx-open' : '') + '" data-fxkey="' + _ckFxEsc(key) + '" data-fxkind="' + kind + '" onclick="event.stopPropagation()">'
+    + '<button type="button" class="fx-btn" onclick="ckFxToggle(event,this)">ⓘ 計算式</button>'
+    + _ckFxBox(fx || { lines: ['DP入力後に計算'] }) + '</div>';
+}
+function ckFxToggle(e, btn){
+  if(e) e.stopPropagation();
+  var w = btn.closest('.ck-fx'); if(!w) return;
+  var open = !w.classList.contains('fx-open');
+  w.classList.toggle('fx-open', open);
+  var key = w.getAttribute('data-fxkey');
+  if(open) _ckFxOpen[key] = 1; else delete _ckFxOpen[key];
+}
+// recalcGL の最後に呼ぶ：値が変わった ⓘ の中身を差し替える
+function _ckFxFill(d){
+  _ckFxLast = d;
+  document.querySelectorAll('.ck-fx').forEach(function(w){
+    var kind = w.getAttribute('data-fxkind');
+    if(kind === 'static' || kind === 'pave') return;
+    var box = w.querySelector('.fx-box');
+    var html = _ckFxBox(_ckFxCalc(kind, null) || { lines: ['DP入力後に計算'] });
+    if(box) box.outerHTML = html; else w.insertAdjacentHTML('beforeend', html);
+  });
+}
+function _ckFxCalc(kind, item){
+  var d = _ckFxLast;
+  if(kind === 'pave' && item){
+    return { lines: ['仮復旧 t = ' + _ckN(item._paveKariH) + 'm', '本復旧 t = ' + _ckN(item._paveHonH) + 'm'],
+             notes: ['路盤マスタのAS層（表層・基層）の厚さの合計'] };
+  }
+  if(!d) return null;
+  var f40 = d.f40, emb = d.emb;
+  var rb = '路盤変更点 GL-' + _ckN(f40) + 'm（' + d.f40Src + '）';
+  // 計算に使う管・箇所の一覧（多箇所モードは箇所ごと、単箇所は管種ごと）
+  var rows = [];
+  if(d.ml){
+    d.ml.forEach(function(gl, li){
+      if(!gl) return;
+      var pfx = ['①','②','③'][li] || '';
+      rows.push({ lbl: pfx + d.pipes[0].name, dp: gl.dp1, dph: gl.dph, f28: gl.f28, f30: gl.f30, f40: gl.f40, mid: gl.midArr,
+                  dps: gl.hasGrad ? gl.dp1s : 0, dphs: gl.dph1s, f28s: gl.f28s, f30s: gl.f30s, bh: (d.locBh[li] || {}) });
+    });
+  } else {
+    d.pipes.forEach(function(p){ if(p.dp > 0) rows.push(p); });
+  }
+  if(!rows.length) return null;
+  var lines = [], notes = [];
+  var endLbl = function(r, e){ return r.dps > 0 ? r.lbl + (e === 2 ? '（終点）' : '（起点）') : r.lbl; };
+  var rf40 = function(r){ return r.f40 !== undefined ? r.f40 : f40; };
+  if(kind === 'mizu'){
+    rows.forEach(function(r){
+      [[r.dp, r.f28, 1], [r.dps, r.f28s, 2]].forEach(function(x){
+        if(!(x[0] > 0) || x[1] === '' || x[1] == null) return;
+        var raw = x[0] - 0.1;
+        lines.push(endLbl(r, x[2]) + ': GL-（DP ' + _ckN(x[0]) + ' − 0.1）= GL-' + _ckN(raw) + 'm'
+          + (Math.abs(raw - Math.abs(x[1])) > 0.0005 ? ' → 路盤内に入るため 路盤変更点 GL-' + _ckN(x[1]) + 'm' : ''));
+      });
+    });
+    notes = ['管上100mm（DP − 0.1）で水締め', '路盤の中に入るときは路盤変更点（路盤の下端）に合わせる', rb];
+  } else if(kind === 'sheet' || kind === 'combo'){
+    rows.forEach(function(r){
+      [[r.dp, r.f30, r.f28, 1], [r.dps, r.f30s, r.f28s, 2]].forEach(function(x){
+        if(!(x[0] > 0) || x[1] === '' || x[1] == null) return;
+        var raw = x[0] - emb, v = Math.abs(x[1]);
+        var cap = '';
+        if(Math.abs(raw - v) > 0.0005) cap = (Math.abs(v - Math.abs(rf40(r))) < 0.0005) ? ' → 路盤内に入るため 路盤変更点 GL-' + _ckN(v) + 'm' : ' → 水締めより深くしない GL-' + _ckN(v) + 'm';
+        lines.push('埋設シート ' + endLbl(r, x[3]) + ': GL-（DP ' + _ckN(x[0]) + ' − ' + _ckN(emb) + '）= GL-' + _ckN(raw) + 'm' + cap);
+      });
+    });
+    notes.push('埋設シートは管上 ' + Math.round(emb*1000) + 'mm（型 ' + d.tk + '：車道300mm・歩道200mm）');
+    if(d.odawara) notes.push('小田原: 管上300mm に埋設シート2列使用');
+    if(kind === 'combo') { var m = _ckFxCalc('mid', item); if(m){ lines = lines.concat(m.lines); notes = notes.concat(m.notes); } }
+    else notes.push(rb);
+  } else if(kind === 'mid'){
+    rows.forEach(function(r){
+      var arr = r.mid || [];
+      if(!arr.length) return;
+      var startV = (r.dps > 0 && r.f28s !== '' && r.f28s != null) ? Math.min(r.f28, r.f28s) : r.f28;
+      lines.push('中間転圧 ' + r.lbl + ': 水締め GL-' + _ckN(startV) + ' から 0.2m ずつ上へ → '
+        + arr.map(function(v){ return 'GL-' + _ckN(v); }).join('、'));
+    });
+    notes = ['中間転圧は @200 固定（現場ルール）', '最後は必ず路盤変更点で撮る', rb];
+  } else if(kind === 'yuka'){
+    rows.forEach(function(r){
+      lines.push(endLbl(r, 1) + ': 床付け = DP ' + _ckN(r.dp) + ' + 管下H ' + _ckN(r.dph) + ' = ' + _ckN(r.dp + r.dph) + 'm');
+      if(r.dps > 0){
+        var h2 = r.dphs > 0 ? r.dphs : r.dph;
+        lines.push(endLbl(r, 2) + ': 床付け = DP ' + _ckN(r.dps) + ' + 管下H ' + _ckN(h2) + ' = ' + _ckN(r.dps + h2) + 'm');
+      }
+    });
+    notes = ['終点の管下Hが空欄なら起点と同じ値を使う'];
+  } else if(kind === 'bh'){
+    rows.forEach(function(r){
+      var y1 = r.dp + (r.dph || 0);
+      var y2 = r.dps > 0 ? r.dps + (r.dphs > 0 ? r.dphs : (r.dph || 0)) : 0;
+      var md = Math.max(y1, y2);
+      var bh = r.bh.bh != null ? r.bh.bh : d.bh, ex = r.bh.ex != null ? r.bh.ex : d.ext;
+      if(d.ml) lines.push(r.lbl + ': BH掘削 = 床付け最深 ' + _ckN(md) + ' + バケット ' + _ckN(bh) + ' + 追加 ' + _ckN(ex) + ' = GL-' + _ckN(md + bh + ex) + 'm');
+    });
+    if(!d.ml){
+      var md = 0;
+      rows.forEach(function(r){ md = Math.max(md, r.dp + (r.dph||0), r.dps > 0 ? r.dps + (r.dphs > 0 ? r.dphs : (r.dph||0)) : 0); });
+      lines.push('BH掘削 = 床付け最深 ' + _ckN(md) + ' + バケット ' + _ckN(d.bh) + ' + 追加 ' + _ckN(d.ext) + ' = GL-' + _ckN(md + d.bh + d.ext) + 'm');
+    }
+    notes = ['床付けは管種・起点/終点のうち一番深い値', 'バケット径・追加深さは入力欄の値（空欄はバケット0.5・追加0）'];
+  } else if(kind === 'rbchg'){
+    lines.push('路盤変更点 = 路盤構成の合計厚 = GL-' + _ckN(f40) + 'm');
+    if(d.f40hon !== f40) lines.push('本復旧の路盤変更点 = 本復旧の合計厚 = GL-' + _ckN(d.f40hon) + 'm');
+    notes = [d.f40Src];
+  } else return null;
+  if(!lines.length) return null;
+  return { lines: lines, notes: notes };
 }
 
 function recalcGL(){
@@ -8095,6 +8261,27 @@ function recalcGL(){
       if(midNotePh) midNotePh.innerHTML = '<div class="cnote combo-extra-note">【中間転圧】'+midNote+'</div>';
     }
   });
+
+  // 計算式（ⓘ）の中身を最新の値に差し替える
+  try {
+    var _fxSite = (_sites||[]).find(function(x){ return x.id===_siteId; });
+    var _fxSrc = (_presetType && _presetType.totalH)
+      ? '路盤マスタ「' + (_presetType.label || _typeKey || tk) + '」の仮復旧の合計厚（AS含む）'
+      : (_presetType ? '路盤マスタ「' + (_presetType.label || _typeKey || tk) + '」のAS・路盤厚の合計' : '型 ' + tk + ' の既定値');
+    var _fxPipes = [
+      { name:getPipeLbl(0), dp:dp1, dph:dph1, dps:dp1s, dphs:dph1s, f28:f28, f28s:f28s, f30:f30, f30s:f30s, mid:f_mid },
+      { name:getPipeLbl(1), dp:dp2, dph:dph2, dps:dp2s, dphs:dph2s, f28:g28, f28s:g28s, f30:g30, f30s:g30s, mid:g_mid },
+      { name:getPipeLbl(2), dp:dp3, dph:dph3, dps:dp3s, dphs:dph3s, f28:h28, f28s:h28s, f30:h30, f30s:h30s, mid:h_mid },
+      { name:getPipeLbl(3), dp:dp4, dph:dph4, dps:dp4s, dphs:dph4s, f28:i28, f28s:i28s, f30:i30, f30s:i30s, mid:i_mid }
+    ].slice(0, Math.max(1, _pipeCount || 1)).map(function(p){ p.lbl = p.name; p.bh = {}; return p; });
+    var _fxLocBh = (_locData || []).map(function(ld, li){
+      return { bh: (li===_locIdx) ? (parseFloat($v('inBH'))||0.5) : (parseFloat(ld.bh)||0.5),
+               ex: (li===_locIdx) ? (parseFloat($v('inExtra'))||0) : (parseFloat(ld.extra)||0) };
+    });
+    _ckFxFill({ tk: tk, emb: emb, f40: f40, f40hon: f40_hon, f40Src: _fxSrc, pipes: _fxPipes, ml: _mlGLData, locBh: _fxLocBh,
+                bh: parseFloat($v('inBH'))||0.5, ext: parseFloat($v('inExtra'))||0,
+                odawara: !!(_fxSite && _fxSite.name && _fxSite.name.indexOf('小田原') >= 0) });
+  } catch(e) { console.warn('[fx] checklist', e); }
 
   updatePipeItems();
   saveState();
