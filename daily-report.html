@@ -687,6 +687,17 @@
       </div>
     </div>
 
+    <div class="section" data-sec="workspec">
+      <div class="section-head">
+        <span>本日の施工情報</span><span id="specTotal" style="font-size:12px;font-weight:700;"></span></div>
+      <div class="section-body">
+        <button type="button" id="specImportBtn" class="btn btn-secondary" style="margin-bottom:6px;" onclick="importSpecs()">📥 発注計算・チェックリストから取り込む</button>
+        <p class="note" style="margin:0 0 14px;">現場名と作業日が同じ記録を読み込みます。入力済みの欄は上書きしません。旗揚げ番号を入れても、その番号の値が入ります。</p>
+        <div id="specList"></div>
+        <button type="button" class="add-pipe-btn" onclick="addSpecRow()">＋ 施工箇所を追加</button>
+      </div>
+    </div>
+
     <div class="section" data-sec="safety">
       <div class="section-head">
         <span>安全確認・架空線・既設埋設配管有無</span></div>
@@ -1028,7 +1039,7 @@ const WEATHER_OPTIONS = ['晴れ','曇り','雨','雪','晴れのち曇り','曇
 // dump モードで残すセクション（発注計算の参考値＋使用配管数。動的セクション群も表示）
 const VIEW_DUMP_KEEP  = ['orderref','pipes'];
 // basic モードで残すセクション（＝ダンプ・配管・参考値以外のすべて）
-const VIEW_BASIC_KEEP = ['basic','witness','work','safety','irregular','notice','tomorrow','creator'];
+const VIEW_BASIC_KEEP = ['basic','witness','work','workspec','safety','irregular','notice','tomorrow','creator'];
 let _reportView = 'all';
 function setReportView(mode){
   _reportView = mode;
@@ -1507,6 +1518,358 @@ function importPipesFromOrderRef(){
 }
 function clearOrderRef(){ ORDER_REF = null; renderOrderRef(); }
 
+/* ═══════════════════════════════════════════════════════════════
+   本日の施工情報（路盤構成・W×L×床付け・配管延長）
+   ・発注計算／チェックリストと 現場＋作業日＋旗揚げ番号 で値を共有する
+   ・取り込みは空欄だけを埋める。日報の値を戻すときも他アプリの値は上書きしない
+   ═══════════════════════════════════════════════════════════════ */
+const SPEC_FIELDS = ['hata','type','W','L','dp','dph','pipeL','note'];
+const SPEC_STD_TYPES = ['85型','40型','30型','20型','14型'];
+const SPEC_PAT_LABEL = { n:'', ns:'特殊部', k:'勾配', ks:'勾配特殊部', hp:'' };
+
+function _lsJson(k, def){ try { const v = JSON.parse(localStorage.getItem(k) || 'null'); return v == null ? def : v; } catch(e){ return def; } }
+// 全角数字・「m」付きでも読めるようにする。数値でなければ null
+function _specNum(v){
+  const s = String(v == null ? '' : v).normalize('NFKC').replace(/[,\s]/g,'').replace(/m$/i,'');
+  return /^\d*\.?\d+$|^\d+\.$/.test(s) ? parseFloat(s) : null;
+}
+function _specFmt(n){ return n == null ? '' : String(+Number(n).toFixed(3)); }
+function _specYuka(s){
+  const a = _specNum(s.dp), b = _specNum(s.dph);
+  return (a == null || b == null) ? null : +(a + b).toFixed(3);
+}
+// 数値はそのまま＋m、数値でない入力は書かれたとおりに出す
+function _specM(v){ const n = _specNum(v); return n == null ? String(v || '') : _specFmt(n) + 'm'; }
+function _specDimText(s){
+  if (!(s.W || s.L || s.dp || s.dph)) return '';
+  const y = _specYuka(s);
+  return 'W ' + (_specM(s.W) || '―') + ' × L ' + (_specM(s.L) || '―') + ' × 床付け ' + (y == null ? '―' : _specFmt(y) + 'm')
+    + '（DP ' + (_specM(s.dp) || '―') + '＋管下H ' + (_specM(s.dph) || '―') + '）';
+}
+function _specPipeTotal(list){
+  const v = (list || []).map(s => _specNum(s.pipeL)).filter(n => n != null);
+  return v.length ? +v.reduce((a,b) => a + b, 0).toFixed(3) : null;
+}
+function _specSiteId(){
+  const nm = _norm(document.getElementById('siteName').value);
+  const s = nm ? getSiteMaster().find(x => _norm(x.name) === nm) : null;
+  return s ? s.id : '';
+}
+// 路盤構成の候補：その現場の路盤マスタ＋フリー入力の箇所。無ければ標準の型
+function _specTypeOptions(){
+  const sid = _specSiteId();
+  let rows = [];
+  if (sid) {
+    const m = _lsJson('roadbed_masters_' + sid, []);
+    if (Array.isArray(m)) rows = m.slice();
+    try { rows = rows.concat(WorkRecord.freeLocal(sid).rb); } catch(e) {}
+  }
+  const labels = rows.map(m => String((m && m.label) || '').trim()).filter((v,i,a) => v && a.indexOf(v) === i);
+  return labels.length ? labels : SPEC_STD_TYPES;
+}
+function _specTypeHTML(val){
+  const opts = _specTypeOptions().slice();
+  if (val && opts.indexOf(val) < 0) opts.unshift(val);   // 取り込んだ名称が候補に無くてもそのまま選べる
+  return '<option value="">― 選択 ―</option>'
+    + opts.map(o => `<option value="${escapeHtml(o)}" ${o === val ? 'selected' : ''}>${escapeHtml(o)}</option>`).join('')
+    + '<option value="__free__">フリー入力</option>';
+}
+function refreshSpecTypes(){
+  document.querySelectorAll('#specList select[data-field="type-select"]').forEach(sel => {
+    if (sel.value === '__free__') return;
+    sel.innerHTML = _specTypeHTML(sel.value);
+  });
+}
+function specRowTemplate(id, d){
+  const v = k => escapeHtml(d[k] == null ? '' : d[k]);
+  const num = (k, label, ph) => `<div><label>${label}</label><div class="affix-wrap"><input type="text" data-field="${k}" value="${v(k)}" placeholder="${ph}" inputmode="decimal"><span>m</span></div></div>`;
+  return `
+  <div class="pipe-card" data-spec-id="${id}" data-pat="${escapeHtml(d.pat || 'n')}">
+    <span class="pipe-num"></span>
+    <div class="pipe-grid">
+      <div class="full"><label>旗揚げ番号（入れると自動入力）</label><input type="text" data-field="hata" value="${v('hata')}" placeholder="例）12"></div>
+      <div class="full">
+        <label>路盤構成</label>
+        <select data-field="type-select">${_specTypeHTML(d.type || '')}</select>
+        <input type="text" data-field="type-free" placeholder="例）85型" style="display:none;margin-top:6px;">
+      </div>
+      ${num('W','W（幅）','0.60')}
+      ${num('L','L（延長）','10.0')}
+      ${num('dp','DP','0.80')}
+      ${num('dph','配管下H','0.30')}
+      <div><label>床付け（DP＋配管下H）</label><div class="fixed-value" data-out="yuka">―</div></div>
+      ${num('pipeL','配管延長','10.0')}
+      <div class="full"><label>備考</label><input type="text" data-field="note" value="${v('note')}"></div>
+      <div class="full" data-out="dim" style="font-size:13px;font-weight:700;color:var(--navy);line-height:1.6;"></div>
+      <div class="full" data-out="warn" style="font-size:12px;color:var(--danger);display:none;"></div>
+      <div class="full" data-out="from" style="font-size:12px;color:#0369a1;display:none;"></div>
+    </div>
+    <button type="button" class="pipe-remove" onclick="removeSpecRow('${id}')">− この箇所を削除</button>
+  </div>`;
+}
+function addSpecRow(data){
+  const id = uid();
+  document.getElementById('specList').insertAdjacentHTML('beforeend', specRowTemplate(id, data || {}));
+  updateSpecs();
+  return document.querySelector(`.pipe-card[data-spec-id="${id}"]`);
+}
+function removeSpecRow(id){
+  const el = document.querySelector(`.pipe-card[data-spec-id="${id}"]`);
+  if (el) el.remove();
+  updateSpecs();
+  scheduleDraftSave();
+}
+function _specRead(card){
+  const g = k => card.querySelector(`[data-field="${k}"]`).value.trim();
+  const ts = card.querySelector('[data-field="type-select"]').value;
+  const s = { pat: card.dataset.pat || 'n' };
+  SPEC_FIELDS.forEach(k => { s[k] = (k === 'type') ? (ts === '__free__' ? g('type-free') : ts) : g(k); });
+  return s;
+}
+function _specHas(s){ return SPEC_FIELDS.some(k => String((s || {})[k] || '').trim()); }
+function collectSpecs(){
+  return [...document.querySelectorAll('#specList .pipe-card')].map(_specRead).filter(_specHas);
+}
+function updateSpecs(){
+  const cards = document.querySelectorAll('#specList .pipe-card');
+  cards.forEach((card, i) => {
+    card.querySelector('.pipe-num').textContent = '#' + (i + 1);
+    const s = _specRead(card), y = _specYuka(s);
+    card.querySelector('[data-out="yuka"]').textContent = y == null ? '―' : _specFmt(y) + ' m';
+    card.querySelector('[data-out="dim"]').textContent = _specDimText(s);
+    // mm で入れた・数字でない、の取り違えに気づけるようにする
+    const bad = [];
+    [['W','W',10],['L','L',500],['dp','DP',10],['dph','配管下H',5],['pipeL','配管延長',500]].forEach(x => {
+      if (!s[x[0]]) return;
+      const n = _specNum(s[x[0]]);
+      if (n == null) bad.push(x[1] + ' が数字ではありません');
+      else if (n > x[2]) bad.push(x[1] + ' が大きすぎます（単位は m です）');
+    });
+    const w = card.querySelector('[data-out="warn"]');
+    w.style.display = bad.length ? '' : 'none';
+    w.textContent = bad.length ? '⚠ ' + bad.join('／') : '';
+  });
+  const tot = _specPipeTotal(collectSpecs());
+  document.getElementById('specTotal').textContent = tot == null ? '' : '配管延長 計 ' + _specFmt(tot) + 'm';
+}
+function populateSpecs(list){
+  document.getElementById('specList').innerHTML = '';
+  ((list && list.length) ? list : [{}]).forEach(s => addSpecRow(s));
+  updateSpecImportBtn();
+}
+// 空欄だけを埋める。入れた項目名を返す
+function _specFill(card, e){
+  const cur = _specRead(card), names = { type:'路盤構成', W:'W', L:'L', dp:'DP', dph:'配管下H', pipeL:'配管延長', note:'備考', hata:'旗揚げ番号' };
+  const filled = [];
+  SPEC_FIELDS.forEach(k => {
+    if (cur[k] || e[k] == null || e[k] === '') return;
+    if (k === 'type') {
+      const sel = card.querySelector('[data-field="type-select"]');
+      sel.innerHTML = _specTypeHTML(e.type);
+      card.querySelector('[data-field="type-free"]').style.display = 'none';
+    } else card.querySelector(`[data-field="${k}"]`).value = e[k];
+    filled.push(names[k]);
+  });
+  if (filled.length) {
+    const f = card.querySelector('[data-out="from"]');
+    f.style.display = '';
+    f.textContent = '📋 ' + e.from + 'から入れました：' + filled.filter(x => x !== '旗揚げ番号').join('・');
+  }
+  return filled;
+}
+
+/* ---- 記録 → 施工箇所 ---- */
+function _specFromOrder(r){
+  const out = [], pipeL = (r.pipes || []).reduce((a,p) => a + (Number(p.totalL) || 0), 0);
+  const base = { hata:String(r.hata == null ? '' : r.hata).trim(), type:r.typeLabel || '', from:'発注計算' };
+  Object.keys(SPEC_PAT_LABEL).forEach(pk => {
+    const d = (r.dims || {})[pk];
+    if (!d) return;
+    const e = Object.assign({}, base, { pat:pk, W:_specFmt(d.W), L:_specFmt(d.L), dp:_specFmt(d.DP), dph:_specFmt(d.DPH) });
+    const nt = SPEC_PAT_LABEL[pk] ? [SPEC_PAT_LABEL[pk]] : [];
+    // 勾配は起点・終点の平均を床付けに使う（発注計算と同じ考え方）
+    if (d.DP == null && d.DP1 != null && d.DP2 != null) { e.dp = _specFmt((d.DP1 + d.DP2) / 2); nt.push('DP 起点' + d.DP1 + '／終点' + d.DP2 + ' の平均'); }
+    if (d.DPH == null && d.DPH1 != null && d.DPH2 != null) { e.dph = _specFmt((d.DPH1 + d.DPH2) / 2); nt.push('配管下H 起点' + d.DPH1 + '／終点' + d.DPH2 + ' の平均'); }
+    e.note = nt.join('　');
+    out.push(e);
+  });
+  if (!out.length) out.push(Object.assign({}, base, { pat: r.hp_W ? 'hp' : 'n', W:_specFmt(r.hp_W), L:_specFmt(r.hp_L) }));
+  if (pipeL > 0) out[0].pipeL = _specFmt(pipeL);   // 配管延長は1番号につき1回だけ
+  return out;
+}
+function _specMerge(orders, works, checks){
+  const by = {}, ts = r => String(r.sentAt || r.fbSentAt || r.savedAt || '');
+  // 発注計算は修正のたびに追記されるので、番号ごとに新しい記録を使う
+  orders.slice().sort((a,b) => ts(a).localeCompare(ts(b))).forEach(r => { const h = String(r.hata == null ? '' : r.hata).trim(); if (h) by[h] = _specFromOrder(r); });
+  const clean = v => (v && !/選択/.test(v)) ? v : '';
+  const put = (h, x, from) => {
+    h = String(h == null ? '' : h).trim();
+    if (!h) return;
+    if (!by[h]) by[h] = [{ hata:h, pat:'n', from:from }];
+    const e = by[h].find(y => y.pat === 'n');
+    if (!e) return;
+    Object.keys(x.force).forEach(k => { if (x.force[k] !== '') { if (e[k] !== x.force[k] && e.from.indexOf(from) < 0) e.from += '・' + from; e[k] = x.force[k]; } });
+    if (!e.type) e.type = x.type;
+  };
+  checks.slice().sort((a,b) => (Number(a.id) || 0) - (Number(b.id) || 0)).forEach(r => {
+    const d = r.depth || {};
+    put(r.hata, { force:{ dp:_specFmt(d.dp1), dph:_specFmt(d.dph) }, type:clean(r.typeName) }, 'チェックリスト');
+  });
+  // 作業記録は両アプリの最新値がまとまったもの（最優先）
+  works.forEach(r => {
+    const s = r.src || {};
+    put(r.hata, { force:{ dp:_specFmt(r.dp), dph:_specFmt(r.dph), W:_specFmt(r.W), L:_specFmt(r.L) }, type:clean(r.typeLabel) },
+        WorkRecord.srcLabel(s.dp || s.W) || '作業記録');
+  });
+  return [].concat(...Object.keys(by).sort((a,b) => a.localeCompare(b, 'ja', { numeric:true })).map(h => by[h]))
+    .filter(e => e.type || e.W || e.L || e.dp || e.dph || e.pipeL);
+}
+function _specSameSite(sid, name){
+  return r => {
+    if (sid && r.siteId) return r.siteId === sid;
+    const rn = _norm(r.siteName || r.site);
+    return rn ? rn === _norm(name) : (!!sid && !r.siteId ? false : r.siteId === sid && !!sid);
+  };
+}
+function _specLocal(sid, name, date){
+  const ok = r => r && r.date === date && _specSameSite(sid, name)(r);
+  const arr = k => { const a = _lsJson(k, []); return Array.isArray(a) ? a : []; };
+  const w = _lsJson('work_records', {});
+  return { o: arr('order_history').filter(ok), w: Object.keys(w).map(k => w[k]).filter(ok), c: arr('cl_history_v4').filter(ok) };
+}
+// 同じ現場・作業日の記録をクラウドから集める。読めなかったら ok:false
+function _specCloud(sid, name, date){
+  const db = _initFb();
+  if (!db || !navigator.onLine) return Promise.resolve({ o:[], w:[], c:[], ok:false });
+  const same = _specSameSite(sid, name);
+  const get = col => db.collection(col).where('date', '==', date).get()
+    .then(s => { const a = []; s.forEach(d => { const x = d.data(); if (same(x)) a.push(x); }); return a; })
+    .catch(e => { console.warn('[spec]', col, e); return null; });
+  const run = new Promise(res => _withAuth(() => {
+    Promise.all([get('order_records'), get('work_records'), get('cl_records')])
+      .then(r => res({ o:r[0] || [], w:r[1] || [], c:r[2] || [], ok:r.some(x => x) }));
+  }));
+  const limit = new Promise(res => setTimeout(() => res({ o:[], w:[], c:[], ok:false }), 10000));
+  return Promise.race([run, limit]);
+}
+async function _specLookup(sid, name, date){
+  const a = _specLocal(sid, name, date), b = await _specCloud(sid, name, date);
+  // 作業記録は番号ごとに新しい方を使う
+  const w = {};
+  a.w.concat(b.w).forEach(r => { const h = String(r.hata); if (!w[h] || String(r.updatedAt || '') >= String(w[h].updatedAt || '')) w[h] = r; });
+  return { list:_specMerge(b.o.concat(a.o), Object.keys(w).map(k => w[k]), b.c.concat(a.c)), cloudOk:b.ok };
+}
+function updateSpecImportBtn(){
+  const b = document.getElementById('specImportBtn');
+  if (!b || b.disabled) return;
+  const name = document.getElementById('siteName').value.trim(), date = document.getElementById('workDate').value;
+  let n = 0;
+  if (name && date) try { const l = _specLocal(_specSiteId(), name, date); n = _specMerge(l.o, l.w, l.c).length; } catch(e) {}
+  b.textContent = '📥 発注計算・チェックリストから取り込む' + (n ? '（この端末に' + n + '件）' : '');
+}
+async function importSpecs(){
+  const name = document.getElementById('siteName').value.trim(), date = document.getElementById('workDate').value;
+  if (!name || !date) { alert('先に現場名と作業日を入力してください。'); return; }
+  const b = document.getElementById('specImportBtn');
+  b.disabled = true; b.textContent = '読み込んでいます…';
+  try {
+    const r = await _specLookup(_specSiteId(), name, date);
+    // 読み込み中に現場・作業日が変わっていたら入れない
+    if (document.getElementById('siteName').value.trim() !== name || document.getElementById('workDate').value !== date) {
+      showToast('現場名か作業日が変わったため、取り込みを中止しました', 3500); return;
+    }
+    if (!r.list.length) {
+      alert(date + ' の「' + name + '」の記録が見つかりませんでした。\n発注計算かチェックリストで、同じ現場・作業日の記録を保存してから取り込んでください。'
+        + (r.cloudOk ? '' : '\n\n※ クラウドに接続できず、この端末の記録だけを探しました。'));
+      return;
+    }
+    let done = 0;
+    r.list.forEach(e => {
+      const cards = [...document.querySelectorAll('#specList .pipe-card')];
+      let card = cards.find(c => { const s = _specRead(c); return s.hata === e.hata && s.pat === e.pat; })
+              || cards.find(c => !_specHas(_specRead(c)));
+      if (!card) card = addSpecRow();
+      card.dataset.pat = e.pat;
+      if (_specFill(card, e).length) done++;
+    });
+    updateSpecs(); saveDraftNow();
+    showToast((done ? done + '箇所を取り込みました' : '新しく入れる値はありませんでした') + (r.cloudOk ? '' : '（この端末の記録のみ）'), 3000);
+  } catch(e) {
+    console.error('[spec]', e); alert('取り込みに失敗しました: ' + (e.message || e));
+  } finally { b.disabled = false; updateSpecImportBtn(); }
+}
+// 旗揚げ番号を入れたら、その番号の値を空欄に入れる。記録が無ければ旗揚げマスタの設計値
+async function _specFillByHata(card){
+  const s0 = _specRead(card), name = document.getElementById('siteName').value.trim(), date = document.getElementById('workDate').value;
+  if (!s0.hata || !name || !date) return;
+  const sid = _specSiteId();
+  const apply = list => {
+    const s = _specRead(card);
+    if (!card.isConnected || s.hata !== s0.hata || document.getElementById('siteName').value.trim() !== name || document.getElementById('workDate').value !== date) return false;
+    const e = list.find(x => x.hata === s.hata && x.pat === s.pat) || list.find(x => x.hata === s.hata);
+    if (!e) return false;
+    if (e.pat !== s.pat) card.dataset.pat = e.pat;
+    _specFill(card, e); updateSpecs(); saveDraftNow();
+    return true;
+  };
+  const r = await _specLookup(sid, name, date);
+  if (apply(r.list) || !sid) return;
+  let m = WorkRecord.freeHata(sid, s0.hata);
+  if (!m) { const a = _lsJson('hata_master_' + sid, []); m = Array.isArray(a) ? a.find(x => x && String(x.hata != null ? x.hata : x.num) === s0.hata) : null; }
+  if (!m) return;
+  const dph = m.dph != null ? m.dph : m.kanH;
+  apply([{ hata:s0.hata, pat:'n', dp:_specFmt(_specNum(m.dp)), dph:_specFmt(_specNum(dph)), from:'旗揚げマスタ（設計値）' }]);
+}
+// 日報で入れた寸法を共有の作業記録へ（発注計算・チェックリストが空欄に使う。他アプリの値は上書きしない）
+function shareSpecs(data){
+  const sid = _specSiteId();
+  if (!sid || !data.workDate) return;
+  _initFb();
+  const db = navigator.onLine ? _fbDb : null;
+  const go = () => (data.workSpecs || []).filter(s => s.pat === 'n' && s.hata).forEach(s => {
+    const f = { dp:_specNum(s.dp), dph:_specNum(s.dph), W:_specNum(s.W), L:_specNum(s.L), typeLabel:s.type };
+    const put = () => { try { WorkRecord.put(sid, data.workDate, s.hata, f, 'daily', db, { keepOthers:true }); } catch(e) { console.warn('[spec]', e); } };
+    // 先にクラウドの値を読んでおき、他端末で入った値を消さないようにする
+    try { WorkRecord.fetch(sid, data.workDate, s.hata, db, put); } catch(e) { put(); }
+  });
+  if (db) _withAuth(go); else go();
+}
+document.addEventListener('input', e => { if (e.target.closest('#specList')) updateSpecs(); });
+document.addEventListener('change', e => {
+  const t = e.target;
+  if (t.id === 'workDate' || t.id === 'siteName' || t.id === 'siteSelect') { refreshSpecTypes(); updateSpecs(); updateSpecImportBtn(); return; }
+  const card = t.closest('#specList .pipe-card');
+  if (!card) return;
+  if (t.dataset.field === 'type-select') card.querySelector('[data-field="type-free"]').style.display = t.value === '__free__' ? 'block' : 'none';
+  if (t.dataset.field === 'hata') _specFillByHata(card).catch(err => console.warn('[spec]', err));
+  updateSpecs();
+});
+
+/* ---- PDF・CSV ---- */
+function specsSummary(list){
+  return (list || []).map(s => [s.hata ? 'No.' + s.hata : '', s.type ? '路盤構成:' + s.type : '', _specDimText(s),
+    s.pipeL ? '配管延長=' + _specM(s.pipeL) : '', s.note].filter(Boolean).join(' ')).join(' / ');
+}
+function buildSpecPrintHTML(r){
+  const list = (r.workSpecs && r.workSpecs.length) ? r.workSpecs : [{}];
+  const g = v => v ? escapeHtml(v) : '';
+  const rows = list.map(s => {
+    const y = _specYuka(s);
+    return `<tr><td>${g(s.hata)}</td><td>${g(s.type)}</td><td>${g(_specM(s.W))}</td><td>${g(_specM(s.L))}</td>
+      <td>${y == null ? '' : _specFmt(y) + 'm'}${(s.dp || s.dph) ? '<br><span style="font-size:8px;">（DP ' + (g(_specM(s.dp)) || '―') + '＋管下H ' + (g(_specM(s.dph)) || '―') + '）</span>' : ''}</td>
+      <td>${g(_specM(s.pipeL))}</td><td>${g(s.note)}</td></tr>`;
+  }).join('');
+  const tot = list.length > 1 ? _specPipeTotal(list) : null;
+  return `
+    <div class="p-section">
+      <div class="p-head">本日の施工情報</div>
+      <table class="p-pipe">
+        <thead><tr><th>旗揚げ</th><th>路盤構成</th><th>W</th><th>L</th><th>床付け（DP＋配管下H）</th><th>配管延長</th><th>備考</th></tr></thead>
+        <tbody>${rows}${tot == null ? '' : `<tr><td colspan="5" style="text-align:right;font-weight:700;">配管延長 合計</td><td style="font-weight:700;">${_specFmt(tot)}m</td><td></td></tr>`}</tbody>
+      </table>
+    </div>`;
+}
+
 /* ---------- dynamic material / dump-truck sections (generic, config-driven) ---------- */
 const DYNAMIC_SECTIONS = [
   {key:'existingAsphaltOut', title:'既存アスファルト廃材搬出ダンプ台数', fields:[
@@ -1789,6 +2152,7 @@ function collectFormData(){
     machinery: document.getElementById('machinery').value.trim(),
     witnesses: collectWitnesses(),
     workContent: document.getElementById('workContent').value.trim(),
+    workSpecs: collectSpecs(),
     pipes: collectPipes(),
     irregular: document.getElementById('irregular').value.trim(),
     safety: document.getElementById('safety').value.trim(),
@@ -1827,6 +2191,7 @@ function populateForm(data){
   document.getElementById('notice').value = data.notice || '';
   document.getElementById('tomorrow').value = data.tomorrow || '';
   document.getElementById('creator').value = data.creator || '';
+  populateSpecs(data.workSpecs);
   document.getElementById('pipeList').innerHTML = '';
   (data.pipes && data.pipes.length ? data.pipes : []).forEach(p=>addPipeRow(p));
   document.getElementById('witnessList').innerHTML = '';
@@ -1862,6 +2227,7 @@ function clearForm(){
     document.getElementById('witnessList').innerHTML = '';
     (ctx.witnesses && ctx.witnesses.length ? ctx.witnesses : [{}]).forEach(w=>addWitnessRow(w));
     document.getElementById('creator').value = ctx.creator;
+    try { buildSiteOptions(); refreshSpecTypes(); updateSpecImportBtn(); } catch(e) {}
     document.getElementById('editingNote').textContent = '現場名・担当者などは前回の内容を自動入力しています（必要に応じて修正してください）';
   }else{
     document.getElementById('editingNote').textContent = '';
@@ -1904,6 +2270,7 @@ function saveReport(){
     editingId = id;
   }
   saveReports(list);
+  try { shareSpecs(data); } catch(e) { console.warn('[spec]', e); }
   localStorage.removeItem(DRAFT_KEY);
   const _dn = document.getElementById('draftNote'); if(_dn) _dn.textContent = '';
 
@@ -2033,7 +2400,7 @@ function downloadCSV(filename, rows){
   document.body.appendChild(a); a.click(); document.body.removeChild(a);
   URL.revokeObjectURL(url);
 }
-const CSV_HEADERS_BASE1 = ['作業日','現場名','現場責任者','施工班職長名','作業人員','天候','気温','開始','終了','使用機械・重機','立会者','本日の作業内容','安全確認・架空線・既設埋設配管有無'];
+const CSV_HEADERS_BASE1 = ['作業日','現場名','現場責任者','施工班職長名','作業人員','天候','気温','開始','終了','使用機械・重機','立会者','本日の作業内容','本日の施工情報','安全確認・架空線・既設埋設配管有無'];
 const CSV_HEADERS_BASE2 = ['使用配管数・管種','イレギュラー事項','気づいたこと・今日思ったこと','明日の作業内容','作成者'];
 const CSV_HEADERS = [...CSV_HEADERS_BASE1, ...DYNAMIC_SECTIONS.map(c=>c.title), ...CSV_HEADERS_BASE2];
 function witnessesSummary(r){
@@ -2043,7 +2410,7 @@ function witnessesSummary(r){
 }
 function reportToRow(r){
   const dynValues = DYNAMIC_SECTIONS.map(cfg => dynSectionSummary(r[cfg.key], cfg.fields));
-  return [r.workDate, r.siteName, r.chief, r.worker, r.workerCount, r.weather, r.temp, r.timeStart, r.timeEnd, r.machinery, witnessesSummary(r), r.workContent, r.safety,
+  return [r.workDate, r.siteName, r.chief, r.worker, r.workerCount, r.weather, r.temp, r.timeStart, r.timeEnd, r.machinery, witnessesSummary(r), r.workContent, specsSummary(r.workSpecs), r.safety,
     ...dynValues,
     pipesSummary(r.pipes), r.irregular, r.notice, r.tomorrow, r.creator];
 }
@@ -2104,6 +2471,7 @@ function _draftHasContent(d){
   if(textKeys.some(k => String(d[k] || '').trim())) return true;
   const anyFilled = (arr)=> Array.isArray(arr) && arr.some(o =>
     Object.values(o || {}).some(v => String(v == null ? '' : v).trim()));
+  if((d.workSpecs || []).some(_specHas)) return true;
   if(anyFilled(d.pipes)) return true;
   if(anyFilled(d.witnesses)) return true;
   // 動的セクション: 数量が0以外、または備考などに文字が入っていれば「あり」
@@ -2239,6 +2607,7 @@ function buildPrintHTML(r){
       <div class="p-head">本日の作業内容</div>
       <div class="p-box">${g(r.workContent)}</div>
     </div>
+    ${buildSpecPrintHTML(r)}
 
     <div class="p-section">
       <div class="p-head">安全確認・架空線・既設埋設配管有無</div>
@@ -2317,7 +2686,7 @@ function encodeReportData(r){
   const payload = {
     siteName:r.siteName, workDate:r.workDate, chief:r.chief, worker:r.worker, workerCount:r.workerCount,
     weather:r.weather, temp:r.temp, timeStart:r.timeStart, timeEnd:r.timeEnd,
-    machinery:r.machinery, witnesses:normalizeWitnesses(r), workContent:r.workContent, pipes:r.pipes||[],
+    machinery:r.machinery, witnesses:normalizeWitnesses(r), workContent:r.workContent, workSpecs:r.workSpecs||[], pipes:r.pipes||[],
     irregular:r.irregular, safety:r.safety, notice:r.notice, tomorrow:r.tomorrow, creator:r.creator
   };
   DYNAMIC_SECTIONS.forEach(cfg => { payload[cfg.key] = r[cfg.key] || []; });
