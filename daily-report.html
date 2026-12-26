@@ -230,6 +230,17 @@
     flex:1;
     min-width:0;
   }
+  /* 本日の施工情報：入力する欄＝青、自動計算＝灰色、入力が必要＝オレンジ（発注計算の「必須」と同じ色） */
+  #specList .pipe-grid input, #specList .pipe-grid select{ background:#eaf3ff; border-color:#7fb0ea; }
+  #specList .pipe-grid .affix-wrap{ border-color:#7fb0ea; background:#eaf3ff; }
+  #specList .pipe-grid .affix-wrap input{ background:#eaf3ff; }
+  #specList .pipe-grid input:focus, #specList .pipe-grid select:focus{ background:#fff; outline:2px solid #3b82f6; }
+  #specList .pipe-grid .affix-wrap:focus-within{ outline:2px solid #3b82f6; }
+  #specList .pipe-grid .affix-wrap:focus-within input{ background:#fff; }
+  #specList .pipe-grid .spec-miss, #specList .pipe-grid .affix-wrap.spec-miss, #specList .pipe-grid .affix-wrap.spec-miss input{ background:#fff3e0 !important; border-color:#f59e0b !important; }
+  #specList .pipe-grid .affix-wrap.spec-miss{ border-width:2px; }
+  .spec-legend{ display:flex; gap:10px; flex-wrap:wrap; font-size:12px; color:#444; margin:0 0 10px; }
+  .spec-legend i{ display:inline-block; width:14px; height:14px; border-radius:3px; vertical-align:-2px; margin-right:4px; border:1.5px solid; }
   .pipe-grid .fixed-value{
     padding:8px;
     font-size:15px;
@@ -693,6 +704,7 @@
       <div class="section-body">
         <button type="button" id="specImportBtn" class="btn btn-secondary" style="margin-bottom:6px;" onclick="importSpecs()">📥 発注計算・チェックリストから取り込む</button>
         <p class="note" style="margin:0 0 14px;">現場名と作業日が同じ記録を読み込みます。入力済みの欄は上書きしません。旗揚げ番号を入れても、その番号の値が入ります。</p>
+        <div class="spec-legend"><span><i style="background:#eaf3ff;border-color:#7fb0ea;"></i>入力する欄</span><span><i style="background:#F4F5F3;border-color:#ccc;"></i>自動計算</span><span><i style="background:#fff3e0;border-color:#f59e0b;"></i>入力が必要</span></div>
         <div id="specList"></div>
         <button type="button" class="add-pipe-btn" onclick="addSpecRow()">＋ 施工箇所を追加</button>
         <div id="specQtyTotal" style="display:none;margin-top:10px;font-size:14px;font-weight:700;color:#14532d;background:#f0fdf4;border:1.5px solid #86efac;border-radius:8px;padding:8px 10px;line-height:1.6;"></div>
@@ -1740,6 +1752,11 @@ function updateSpecs(){
     if (q.rb != null) parts.push('路盤 ' + _r2(q.rb).toFixed(2) + 'm³');
     if (q.rs != null) parts.push('路床 ' + _r2(q.rs).toFixed(2) + 'm³');
     if (q.pipe != null) parts.push('配管 ' + _r2(q.pipe).toFixed(2) + 'm');
+    // 路盤構成を選んだのに数量に要る欄が空ならオレンジ
+    const miss = k => { const el = card.querySelector(`[data-field="${k}"]`); (el.closest('.affix-wrap') || el).classList.toggle('spec-miss', !!s.type && !String(s[k] || '').trim()); };
+    miss('W'); miss('L'); miss('dp'); miss('dph');
+    card.querySelector('[data-field="asT"]').closest('.affix-wrap').classList.toggle('spec-miss', !!s.type && q.asT == null);
+    card.querySelector('[data-field="totT"]').closest('.affix-wrap').classList.toggle('spec-miss', !!s.type && q.totT == null);
     let need = '';
     if (s.type && q.asT == null) need = '⚠ AS厚を入れてください';
     else if (s.type && q.totT == null) need = '⚠ 路盤構成の厚さを入れてください';
