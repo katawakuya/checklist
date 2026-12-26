@@ -232,6 +232,7 @@
   }
   /* 本日の施工情報：入力する欄＝青、自動計算＝灰色、入力が必要＝オレンジ（発注計算の「必須」と同じ色） */
   #specList .pipe-grid input, #specList .pipe-grid select{ background:#eaf3ff; border-color:#7fb0ea; }
+  #pipeDayBox .pipe-grid input{ background:#eaf3ff; border-color:#7fb0ea; }
   #specList .pipe-grid .affix-wrap{ border-color:#7fb0ea; background:#eaf3ff; }
   #specList .pipe-grid .affix-wrap input{ background:#eaf3ff; }
   #specList .pipe-grid input:focus, #specList .pipe-grid select:focus{ background:#fff; outline:2px solid #3b82f6; }
@@ -725,6 +726,16 @@
         <div id="specList"></div>
         <button type="button" class="add-pipe-btn" onclick="addSpecRow()">＋ 施工箇所を追加</button>
         <div id="specQtyTotal" style="display:none;margin-top:10px;font-size:14px;font-weight:700;color:#14532d;background:#f0fdf4;border:1.5px solid #86efac;border-radius:8px;padding:8px 10px;line-height:1.6;"></div>
+        <div id="pipeDayBox" style="margin-top:10px;border:1.5px solid #cbd5e1;border-radius:8px;padding:8px 10px;background:#fff;">
+          <label for="pipeDayManual" style="font-weight:800;color:var(--navy);">本日の配管延長（イレギュラーのときだけ手入力）</label>
+          <div class="pipe-grid" style="margin-top:4px;">
+            <div><div class="affix-wrap"><input type="text" id="pipeDayManual" placeholder="空欄＝自動" inputmode="decimal"><span>m</span></div></div>
+            <div></div>
+            <div class="full" id="pipeDayAuto" style="font-size:13px;color:#334155;"></div>
+            <div class="full"><input type="text" id="pipeDayReason" placeholder="手入力の理由（任意）例）別ルートで2本を同時に配管" style="display:none;"></div>
+          </div>
+          <p class="note" style="margin:4px 0 0;">空欄のときは自動です（同じ掘削管路は最長の配管、別の箇所は箇所ごとの最長を合計）。数字を入れるとその値を日報・PDF・CSV・20日締めに使います。消すと自動に戻ります。</p>
+        </div>
         <p class="note" style="margin:6px 0 0;">概算数量です。AS＝W×L×AS厚×2.46t/m³、路盤（砕石）＝W×L×（構成厚−AS厚）×嵩増し1.25、路床＝W×L×（床付け−構成厚）×嵩増し1.25。冬季係数は掛けません。配管延長は、1つの箇所に配管が複数あるときは最長のものを記録します。厳密な数量は計算シート（発注計算）で出してください。20日締めの集計は「履歴一覧」にあります。</p>
       </div>
     </div>
@@ -1693,6 +1704,23 @@ function _specQtyTotal(list){
   ['as','rb','rs','pipe'].forEach(k => { t[k] = _r2(t[k]); });
   return t;
 }
+// 日報1件の数量。「本日の配管延長」を手入力していればその値を使う（自動の値は autoPipe に残す）
+function _reportQty(r){
+  const t = _specQtyTotal((r && r.workSpecs) || []);
+  const man = _specNum(r && r.pipeDayManual);
+  if (man != null) {
+    t.autoPipe = t.n.pipe ? t.pipe : null;
+    t.pipe = _r2(man); t.n.pipe = Math.max(t.n.pipe, 1);
+    t.manual = true; t.reason = String((r && r.pipeDayReason) || '').trim();
+  }
+  return t;
+}
+function _pipeManualNote(t){
+  return t && t.manual ? '手入力（自動 ' + (t.autoPipe == null ? '―' : t.autoPipe.toFixed(2) + 'm') + '）' + (t.reason ? '：' + t.reason : '') : '';
+}
+function _formPipeDay(){
+  return { workSpecs:collectSpecs(), pipeDayManual:document.getElementById('pipeDayManual').value.trim(), pipeDayReason:document.getElementById('pipeDayReason').value.trim() };
+}
 function _specQtyText(t){
   const f = (k, u) => t.n[k] ? t[k].toFixed(2) + u : '―';
   return '合計AS＝' + f('as','t') + '、路盤（砕石）＝' + f('rb','m³') + '、路床＝' + f('rs','m³') + '、配管延長合計＝' + f('pipe','m');
@@ -1892,9 +1920,18 @@ function updateSpecs(){
     w.style.display = bad.length ? '' : 'none';
     w.textContent = bad.length ? '⚠ ' + bad.join('／') : '';
   });
-  const tot = _specPipeTotal(collectSpecs());
-  document.getElementById('specTotal').textContent = tot == null ? '' : '配管延長 計 ' + _specFmt(tot) + 'm';
-  const qt = _specQtyTotal(collectSpecs()), box = document.getElementById('specQtyTotal');
+  const tot = _specPipeTotal(collectSpecs()), fd = _formPipeDay(), qt = _reportQty(fd);
+  document.getElementById('specTotal').textContent = qt.manual ? '配管延長 ' + qt.pipe.toFixed(2) + 'm（手入力）' : (tot == null ? '' : '配管延長 計 ' + _specFmt(tot) + 'm');
+  const pa = document.getElementById('pipeDayAuto'), pr = document.getElementById('pipeDayReason'), pm = document.getElementById('pipeDayManual');
+  if (pa) {
+    pa.innerHTML = qt.manual
+      ? '✏ <b>手入力 ' + qt.pipe.toFixed(2) + 'm</b> を使います（自動の値は ' + (tot == null ? '―' : _specFmt(tot) + 'm') + '）'
+      : (fd.pipeDayManual ? '<span style="color:var(--danger);">⚠ 数字で入れてください。今は自動の値を使います。</span>　' : '') + '自動の値：' + (tot == null ? '―' : '<b>' + _specFmt(tot) + 'm</b>');
+    pr.style.display = (qt.manual || pr.value.trim()) ? 'block' : 'none';
+    pm.style.background = qt.manual ? '#fff7ed' : '';
+    document.getElementById('pipeDayBox').style.borderColor = qt.manual ? '#f59e0b' : '#cbd5e1';
+  }
+  const box = document.getElementById('specQtyTotal');
   if (box) {
     const any = qt.n.as || qt.n.rb || qt.n.rs || qt.n.pipe;
     box.style.display = any ? '' : 'none';
@@ -2117,7 +2154,7 @@ function shareSpecs(data){
   });
   if (db) _withAuth(go); else go();
 }
-document.addEventListener('input', e => { if (e.target.closest('#specList')) updateSpecs(); });
+document.addEventListener('input', e => { if (e.target.closest('#specList') || e.target.id === 'pipeDayManual' || e.target.id === 'pipeDayReason') updateSpecs(); });
 document.addEventListener('change', e => {
   const t = e.target;
   if (t.id === 'workDate' || t.id === 'siteName' || t.id === 'siteSelect') { refreshSpecTypes(); updateSpecs(); updateSpecImportBtn(); return; }
@@ -2148,13 +2185,13 @@ function buildSpecPrintHTML(r){
       <td>${q2(q.as)}</td><td>${q2(q.rb)}</td><td>${q2(q.rs)}</td>
       <td>${_specLines(s).map(l => g(_specLineText(l))).join('<br>')}</td><td>${g(s.note)}</td></tr>`;
   }).join('');
-  const qt = _specQtyTotal(list), qs = k => qt.n[k] ? qt[k].toFixed(2) : '';
+  const qt = _reportQty(r), qs = k => qt.n[k] ? qt[k].toFixed(2) : '';
   return `
     <div class="p-section">
       <div class="p-head">本日の施工情報</div>
       <table class="p-pipe">
         <thead><tr><th>旗揚げ</th><th>路盤構成</th><th>W</th><th>L</th><th>床付け（DP＋配管下H）</th><th>AS(t)</th><th>路盤(m³)<br><span style="font-size:7px;">嵩増1.25</span></th><th>路床(m³)<br><span style="font-size:7px;">嵩増1.25</span></th><th>使用配管<br><span style="font-size:7px;">管種・呼び径・直管/曲げ管・延長・DP(記録)</span></th><th>備考</th></tr></thead>
-        <tbody>${rows}${(qt.n.as || qt.n.rb || qt.n.rs || qt.n.pipe) ? `<tr><td colspan="5" style="text-align:right;font-weight:700;">合計</td><td style="font-weight:700;">${qs('as')}</td><td style="font-weight:700;">${qs('rb')}</td><td style="font-weight:700;">${qs('rs')}</td><td style="font-weight:700;">${qt.n.pipe ? qs('pipe') + 'm' : ''}</td><td></td></tr>` : ''}</tbody>
+        <tbody>${rows}${(qt.n.as || qt.n.rb || qt.n.rs || qt.n.pipe) ? `<tr><td colspan="5" style="text-align:right;font-weight:700;">合計</td><td style="font-weight:700;">${qs('as')}</td><td style="font-weight:700;">${qs('rb')}</td><td style="font-weight:700;">${qs('rs')}</td><td style="font-weight:700;">${qt.n.pipe ? qs('pipe') + 'm' : ''}${qt.manual ? '<br><span style="font-size:7px;font-weight:400;">' + escapeHtml(_pipeManualNote(qt)) + '</span>' : ''}</td><td></td></tr>` : ''}</tbody>
       </table>
     </div>`;
 }
@@ -2447,13 +2484,15 @@ function collectFormData(){
     safety: document.getElementById('safety').value.trim(),
     notice: document.getElementById('notice').value.trim(),
     tomorrow: document.getElementById('tomorrow').value.trim(),
-    creator: document.getElementById('creator').value.trim()
+    creator: document.getElementById('creator').value.trim(),
+    pipeDayManual: document.getElementById('pipeDayManual').value.trim(),   // イレギュラー時の本日の配管延長（空欄＝自動）
+    pipeDayReason: document.getElementById('pipeDayReason').value.trim()
   };
   DYNAMIC_SECTIONS.forEach(cfg => { data[cfg.key] = collectDynSection(cfg.key); });
   data.pipes = _specPipes(data.workSpecs);   // 使用配管は施工情報から作る（PDF・CSV・旧形式の読み手用）
   data.reportMode = _reportMode;             // 施工業者用／施工管理用（PDF・CSVでダンプ・搬入を出すか）
   data.orderRef = ORDER_REF || null;   // 発注計算の参考値（PDF・復元でも持ち回る）
-  const qt = _specQtyTotal(data.workSpecs);   // 本日の数量（20日締め集計に使う）
+  const qt = _reportQty(data);   // 本日の数量（20日締め集計に使う。配管延長の手入力を含む）
   data.qty = { as:qt.n.as ? qt.as : null, rb:qt.n.rb ? qt.rb : null, rs:qt.n.rs ? qt.rs : null, pipe:qt.n.pipe ? qt.pipe : null };
   return data;
 }
@@ -2484,6 +2523,8 @@ function populateForm(data){
   document.getElementById('notice').value = data.notice || '';
   document.getElementById('tomorrow').value = data.tomorrow || '';
   document.getElementById('creator').value = data.creator || '';
+  document.getElementById('pipeDayManual').value = data.pipeDayManual || '';
+  document.getElementById('pipeDayReason').value = data.pipeDayReason || '';
   populateSpecs(_specWithOldPipes(data.workSpecs, data.pipes));
   document.getElementById('witnessList').innerHTML = '';
   const witnesses = normalizeWitnesses(data);
@@ -2693,7 +2734,7 @@ function downloadCSV(filename, rows){
 }
 const CSV_HEADERS_BASE1 = ['作業日','現場名','現場責任者','施工班職長名','作業人員','天候','気温','開始','終了','使用機械・重機','立会者','本日の作業内容','本日の施工情報','安全確認・架空線・既設埋設配管有無'];
 const CSV_HEADERS_BASE2 = ['使用配管数・管種','イレギュラー事項','気づいたこと・今日思ったこと','明日の作業内容','作成者'];
-const CSV_HEADERS_QTY = ['AS(t)','路盤・砕石(m3)嵩増1.25','路床(m3)嵩増1.25','配管延長(m)'];
+const CSV_HEADERS_QTY = ['AS(t)','路盤・砕石(m3)嵩増1.25','路床(m3)嵩増1.25','配管延長(m)','配管延長の手入力'];
 const CSV_HEADERS = [...CSV_HEADERS_BASE1, ...DYNAMIC_SECTIONS.map(c=>c.title), ...CSV_HEADERS_BASE2, ...CSV_HEADERS_QTY];
 function witnessesSummary(r){
   const list = normalizeWitnesses(r);
@@ -2709,8 +2750,8 @@ function reportToRow(r, kanri){
     pipesSummary(r.pipes), r.irregular, r.notice, r.tomorrow, r.creator, ..._reportQtyRow(r)];
 }
 function _reportQtyRow(r){
-  const t = _specQtyTotal(r.workSpecs);
-  return ['as','rb','rs','pipe'].map(k => t.n[k] ? t[k].toFixed(2) : '');
+  const t = _reportQty(r);
+  return ['as','rb','rs','pipe'].map(k => t.n[k] ? t[k].toFixed(2) : '').concat([_pipeManualNote(t)]);
 }
 
 /* =====================================================================
@@ -2772,7 +2813,7 @@ async function runCloseSum(useCloud){
     }
   }
   const rows = Object.keys(by).map(k => by[k]).sort((a,b) => (a.workDate || '').localeCompare(b.workDate || '') || (a.siteName || '').localeCompare(b.siteName || '', 'ja'));
-  _closeRows = rows.map(r => ({ date:r.workDate, site:r.siteName || '', worker:r.worker || '', t:_specQtyTotal(r.workSpecs) }));
+  _closeRows = rows.map(r => ({ date:r.workDate, site:r.siteName || '', worker:r.worker || '', t:_reportQty(r) }));
   const sum = { as:0, rb:0, rs:0, pipe:0, n:{ as:0, rb:0, rs:0, pipe:0 } };
   _closeRows.forEach(x => ['as','rb','rs','pipe'].forEach(k => { if (x.t.n[k]) { sum[k] += x.t[k]; sum.n[k]++; } }));
   ['as','rb','rs','pipe'].forEach(k => { sum[k] = _r2(sum[k]); });
@@ -2783,9 +2824,9 @@ async function runCloseSum(useCloud){
     + (rows.length ? `<div style="font-size:15px;font-weight:700;color:#14532d;background:#f0fdf4;border:1.5px solid #86efac;border-radius:8px;padding:8px 10px;margin-bottom:8px;line-height:1.6;">${escapeHtml(_specQtyText(sum))}</div>
       <div style="overflow-x:auto;"><table style="width:100%;border-collapse:collapse;font-size:12px;background:#fff;">
       <thead><tr style="background:#eef2f7;"><th style="padding:4px;text-align:left;">作業日</th><th style="padding:4px;text-align:left;">現場</th><th style="padding:4px;">AS(t)</th><th style="padding:4px;">路盤(m³)*</th><th style="padding:4px;">路床(m³)*</th><th style="padding:4px;">配管(m)</th></tr></thead>
-      <tbody>${_closeRows.map(x => `<tr style="border-top:1px solid #e5e7eb;"><td style="padding:4px;">${escapeHtml(x.date)}</td><td style="padding:4px;">${escapeHtml(x.site)}</td><td style="padding:4px;text-align:right;">${c(x,'as')}</td><td style="padding:4px;text-align:right;">${c(x,'rb')}</td><td style="padding:4px;text-align:right;">${c(x,'rs')}</td><td style="padding:4px;text-align:right;">${c(x,'pipe')}</td></tr>`).join('')}</tbody>
+      <tbody>${_closeRows.map(x => `<tr style="border-top:1px solid #e5e7eb;"><td style="padding:4px;">${escapeHtml(x.date)}</td><td style="padding:4px;">${escapeHtml(x.site)}</td><td style="padding:4px;text-align:right;">${c(x,'as')}</td><td style="padding:4px;text-align:right;">${c(x,'rb')}</td><td style="padding:4px;text-align:right;">${c(x,'rs')}</td><td style="padding:4px;text-align:right;">${c(x,'pipe')}${x.t.manual ? ' <span title="' + escapeHtml(_pipeManualNote(x.t)) + '" style="color:#b45309;font-weight:700;">✏</span>' : ''}</td></tr>`).join('')}</tbody>
       </table></div>
-      <div style="font-size:11px;color:#666;margin-top:4px;">* 嵩増し1.25込みの概算</div>
+      <div style="font-size:11px;color:#666;margin-top:4px;">* 嵩増し1.25込みの概算${_closeRows.some(x => x.t.manual) ? '　✏＝配管延長を手入力した日' : ''}</div>
       <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px;">
         <button class="btn btn-secondary btn-sm" onclick="printClose()">🖨 PDF（A4 1枚）</button>
         <button class="btn btn-ghost btn-sm" onclick="exportCloseCSV()">CSV（Excel）</button>
@@ -2799,7 +2840,7 @@ function printClose(){
   const R = _closeRows, p = R.period, [y, m] = R.ym.split('-');
   const f = (t, k) => t.n[k] ? t[k].toFixed(2) : '';
   const tr = (cells, bold) => '<tr>' + cells.map((c, i) => `<td style="${i > 1 ? 'text-align:right;' : ''}${bold ? 'font-weight:700;background:#f1f5f9;' : ''}">${escapeHtml(c)}</td>`).join('') + '</tr>';
-  let body = R.map(x => tr([x.date.replace(/-/g,'/'), x.site, f(x.t,'as'), f(x.t,'rb'), f(x.t,'rs'), f(x.t,'pipe')])).join('');
+  let body = R.map(x => tr([x.date.replace(/-/g,'/'), x.site, f(x.t,'as'), f(x.t,'rb'), f(x.t,'rs'), f(x.t,'pipe') + (x.t.manual ? ' ✏' : '')])).join('');
   if (!R.site) {
     const sites = {};
     R.forEach(x => { const t = sites[x.site] || (sites[x.site] = { as:0, rb:0, rs:0, pipe:0, n:{ as:0, rb:0, rs:0, pipe:0 } });
@@ -2816,15 +2857,15 @@ function printClose(){
       <thead><tr><th>作業日</th><th>現場</th><th>AS(t)</th><th>路盤・砕石(m³)</th><th>路床(m³)</th><th>配管延長(m)</th></tr></thead>
       <tbody>${body}</tbody>
     </table>
-    <div style="font-size:9px;color:#555;margin-top:6px;">概算数量（日報の本日の施工情報から集計）。AS＝W×L×AS厚×2.46t/m³、路盤・路床は嵩増し1.25込み、冬季係数なし。厳密な数量は計算シート（発注計算）による。</div>`;
+    <div style="font-size:9px;color:#555;margin-top:6px;">概算数量（日報の本日の施工情報から集計）。AS＝W×L×AS厚×2.46t/m³、路盤・路床は嵩増し1.25込み、冬季係数なし。厳密な数量は計算シート（発注計算）による。${R.some(x => x.t.manual) ? '✏＝配管延長を手入力した日（' + R.filter(x => x.t.manual).map(x => x.date.slice(5).replace('-','/') + ' ' + _pipeManualNote(x.t)).join('／') + '）' : ''}</div>`;
   window.print();
 }
 function exportCloseCSV(){
   if (!_closeRows.length) return;
   const f = (t, k) => t.n[k] ? t[k].toFixed(2) : '';
   const rows = [['作業日','現場名','施工班職長名', ...CSV_HEADERS_QTY]]
-    .concat(_closeRows.map(x => [x.date, x.site, x.worker, f(x.t,'as'), f(x.t,'rb'), f(x.t,'rs'), f(x.t,'pipe')]))
-    .concat([['合計（' + _closeRows.period.from + '〜' + _closeRows.period.to + '）', _closeRows.site || 'すべての現場', '', f(_closeRows.sum,'as'), f(_closeRows.sum,'rb'), f(_closeRows.sum,'rs'), f(_closeRows.sum,'pipe')]]);
+    .concat(_closeRows.map(x => [x.date, x.site, x.worker, f(x.t,'as'), f(x.t,'rb'), f(x.t,'rs'), f(x.t,'pipe'), _pipeManualNote(x.t)]))
+    .concat([['合計（' + _closeRows.period.from + '〜' + _closeRows.period.to + '）', _closeRows.site || 'すべての現場', '', f(_closeRows.sum,'as'), f(_closeRows.sum,'rb'), f(_closeRows.sum,'rs'), f(_closeRows.sum,'pipe'), '']]);
   downloadCSV(`作業日報_20日締め集計_${_closeRows.ym}_${_closeRows.site || '全現場'}.csv`, rows);
 }
 function exportSingleCSV(id){
@@ -2883,7 +2924,7 @@ function _draftHasContent(d){
   if(!d) return false;
   const textKeys = ['siteName','chief','worker','workerCount','weather','temp',
                     'timeStart','timeEnd','machinery','workContent','irregular',
-                    'safety','notice','tomorrow','creator'];
+                    'safety','notice','tomorrow','creator','pipeDayManual'];
   if(textKeys.some(k => String(d[k] || '').trim())) return true;
   const anyFilled = (arr)=> Array.isArray(arr) && arr.some(o =>
     Object.values(o || {}).some(v => String(v == null ? '' : v).trim()));
@@ -3108,7 +3149,7 @@ function encodeReportData(r){
     weather:r.weather, temp:r.temp, timeStart:r.timeStart, timeEnd:r.timeEnd,
     machinery:r.machinery, witnesses:normalizeWitnesses(r), workContent:r.workContent, workSpecs:r.workSpecs||[], pipes:r.pipes||[],
     irregular:r.irregular, safety:r.safety, notice:r.notice, tomorrow:r.tomorrow, creator:r.creator,
-    reportMode:r.reportMode || 'gyosha'
+    reportMode:r.reportMode || 'gyosha', pipeDayManual:r.pipeDayManual || '', pipeDayReason:r.pipeDayReason || ''
   };
   DYNAMIC_SECTIONS.forEach(cfg => { payload[cfg.key] = r[cfg.key] || []; });
   payload.orderRef = r.orderRef || null;   // 発注計算の参考値も同梱（別端末で復元できる）
