@@ -695,6 +695,8 @@
         <p class="note" style="margin:0 0 14px;">現場名と作業日が同じ記録を読み込みます。入力済みの欄は上書きしません。旗揚げ番号を入れても、その番号の値が入ります。</p>
         <div id="specList"></div>
         <button type="button" class="add-pipe-btn" onclick="addSpecRow()">＋ 施工箇所を追加</button>
+        <div id="specQtyTotal" style="display:none;margin-top:10px;font-size:14px;font-weight:700;color:#14532d;background:#f0fdf4;border:1.5px solid #86efac;border-radius:8px;padding:8px 10px;line-height:1.6;"></div>
+        <p class="note" style="margin:6px 0 0;">概算数量です。AS＝W×L×AS厚×2.46t/m³、路盤（砕石）＝W×L×（構成厚−AS厚）×嵩増し1.25、路床＝W×L×（床付け−構成厚）×嵩増し1.25。冬季係数は掛けません。厳密な数量は計算シート（発注計算）で出してください。20日締めの集計は「履歴一覧」にあります。</p>
       </div>
     </div>
 
@@ -806,6 +808,20 @@
       <div id="cloudList" style="font-size:13px;color:#5a7ea6;">「読み込む」を押すと一覧が出ます。</div>
     </div>
 
+    <!-- 20日締め集計（関電工） -->
+    <div style="background:#f7fbf4;border:1px solid #bbf7d0;border-radius:10px;padding:12px;margin-bottom:14px;">
+      <div style="font-weight:700;font-size:14px;margin-bottom:8px;">📊 20日締め集計（前月21日〜当月20日）</div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:8px;">
+        <select id="closeMonth" style="padding:6px;border:1px solid #ccc;border-radius:6px;font-size:14px;"></select>
+        <select id="closeSite" style="padding:6px;border:1px solid #ccc;border-radius:6px;font-size:14px;max-width:100%;"></select>
+      </div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:8px;">
+        <button class="btn btn-secondary btn-sm" onclick="runCloseSum(false)">この端末の日報で集計</button>
+        <button class="btn btn-ghost btn-sm" onclick="runCloseSum(true)">☁ クラウドも含めて集計（管理者）</button>
+      </div>
+      <div id="closeResult" style="font-size:13px;color:#333;"></div>
+    </div>
+
     <div id="historyList"></div>
     <button class="btn btn-secondary" style="margin-top:6px;" onclick="exportAllCSV()">全件をCSVで書き出す</button>
   </div>
@@ -865,7 +881,7 @@ function switchTab(tab){
   document.getElementById('view-form').classList.toggle('active', tab==='form');
   document.getElementById('view-history').classList.toggle('active', tab==='history');
   document.getElementById('formActionBar').style.display = (tab==='form') ? 'flex' : 'none';
-  if(tab==='history') renderHistory();
+  if(tab==='history') { renderHistory(); try { initClosePanel(); } catch(e) { console.warn('[close]', e); } }
 }
 
 /* ---------- pipe rows ---------- */
@@ -1533,7 +1549,7 @@ function clearOrderRef(){ ORDER_REF = null; renderOrderRef(); }
    ・発注計算／チェックリストと 現場＋作業日＋旗揚げ番号 で値を共有する
    ・取り込みは空欄だけを埋める。日報の値を戻すときも他アプリの値は上書きしない
    ═══════════════════════════════════════════════════════════════ */
-const SPEC_FIELDS = ['hata','type','W','L','dp','dph','pipeL','note'];
+const SPEC_FIELDS = ['hata','type','kbn','asT','totT','W','L','dp','dph','pipeL','note'];
 const SPEC_STD_TYPES = ['85型','40型','30型','20型','14型'];
 const SPEC_PAT_LABEL = { n:'', ns:'特殊部', k:'勾配', ks:'勾配特殊部', hp:'' };
 
@@ -1559,6 +1575,68 @@ function _specDimText(s){
 function _specPipeTotal(list){
   const v = (list || []).map(s => _specNum(s.pipeL)).filter(n => n != null);
   return v.length ? +v.reduce((a,b) => a + b, 0).toFixed(3) : null;
+}
+/* ---- 数量（AS t・路盤 m³・路床 m³）----
+   AS     = W × L × AS厚 × 2.46t/m³（発注計算と同じ係数。冬季係数は掛けない）
+   路盤   = W × L ×（路盤構成の厚さ − AS厚）× 嵩増し1.25
+   路床   = W × L ×（床付け − 路盤構成の厚さ）× 嵩増し1.25  …改良土・砂・発生土など
+   日報に残す概算数量（ユーザー指示 2026-12-26）。厳密な数量は計算シート（発注計算）で出す。発注計算の数値は変えない */
+const SPEC_AS_T_PER_M3 = 2.46;
+const SPEC_BULK = 1.25;      // 路盤・路床の嵩増し（ASには掛けない）
+const SPEC_CLOSE_DAY = 20;   // 関電工 20日締め
+// 路盤構成の名前から マスタの AS厚・総厚(mm) を出す。マスタに無ければ「80型」→800mm
+function _specTypeInfo(type, kbn){
+  type = String(type || '').trim();
+  if (!type) return null;
+  const sid = _specSiteId(), k = kbn === 'hon' ? 'hon' : 'kari';
+  let rows = [];
+  if (sid) {
+    const m = _lsJson('roadbed_masters_' + sid, []);
+    if (Array.isArray(m)) rows = m.slice();
+    try { rows = rows.concat(WorkRecord.freeLocal(sid).rb); } catch(e) {}
+  }
+  const m = rows.find(x => x && String(x.label || '').trim() === type);
+  if (m) {
+    const as = m[k + 'AsLayers'] || m.kariAsLayers || [];
+    const asT = Array.isArray(as) ? as.reduce((a, x) => a + (Number(x && x.t) || 0), 0) : null;
+    const tot = Number(m[k + 'TotalH'] != null ? m[k + 'TotalH'] : m.kariTotalH);
+    return { asT: asT || null, totT: tot > 0 ? Math.round(tot * 1000) : null, from:'master' };
+  }
+  const z = type.normalize('NFKC').match(/(\d+(?:\.\d+)?)\s*型/);
+  return z ? { asT:null, totT:Math.round(parseFloat(z[1]) * 10), from:'name' } : null;
+}
+function _r2(n){ return Math.round(n * 100) / 100; }
+// 1箇所の数量。読めない項目は null
+function _specQty(s){
+  const W = _specNum(s.W), L = _specNum(s.L), y = _specYuka(s);
+  let asT = _specNum(s.asT), totT = _specNum(s.totT);
+  if ((asT == null || totT == null) && s.type) {
+    const inf = _specTypeInfo(s.type, s.kbn);
+    if (inf) { if (asT == null) asT = inf.asT; if (totT == null) totT = inf.totT; }
+  }
+  const A = (W != null && L != null) ? W * L : null;
+  const q = { asT:asT, totT:totT, rbT:null, rsT:null, as:null, rb:null, rs:null, pipe:_specNum(s.pipeL) };
+  if (asT != null && totT != null) q.rbT = Math.max(totT - asT, 0);
+  if (totT != null && y != null) q.rsT = Math.max(Math.round(y * 1000) - totT, 0);
+  if (A != null) {
+    if (asT != null) q.as = A * asT / 1000 * SPEC_AS_T_PER_M3;
+    if (q.rbT != null) q.rb = A * q.rbT / 1000 * SPEC_BULK;
+    if (q.rsT != null) q.rs = A * q.rsT / 1000 * SPEC_BULK;
+  }
+  return q;
+}
+function _specQtyTotal(list){
+  const t = { as:0, rb:0, rs:0, pipe:0, n:{ as:0, rb:0, rs:0, pipe:0 } };
+  (list || []).forEach(s => {
+    const q = _specQty(s);
+    ['as','rb','rs','pipe'].forEach(k => { if (q[k] != null) { t[k] += q[k]; t.n[k]++; } });
+  });
+  ['as','rb','rs','pipe'].forEach(k => { t[k] = _r2(t[k]); });
+  return t;
+}
+function _specQtyText(t){
+  const f = (k, u) => t.n[k] ? t[k].toFixed(2) + u : '―';
+  return '合計AS＝' + f('as','t') + '、路盤（砕石）＝' + f('rb','m³') + '、路床＝' + f('rs','m³') + '、配管延長合計＝' + f('pipe','m');
 }
 function _specSiteId(){
   const nm = _norm(document.getElementById('siteName').value);
@@ -1601,16 +1679,22 @@ function specRowTemplate(id, d){
       <div class="full">
         <label>路盤構成</label>
         <select data-field="type-select">${_specTypeHTML(d.type || '')}</select>
-        <input type="text" data-field="type-free" placeholder="例）85型" style="display:none;margin-top:6px;">
+        <input type="text" data-field="type-free" placeholder="例）車道80型" style="display:none;margin-top:6px;">
       </div>
+      <div><label>仮／本復旧</label><select data-field="kbn"><option value="kari" ${d.kbn === 'hon' ? '' : 'selected'}>仮復旧</option><option value="hon" ${d.kbn === 'hon' ? 'selected' : ''}>本復旧</option></select></div>
+      <div><label>AS厚</label><div class="affix-wrap"><input type="text" data-field="asT" value="${v('asT')}" placeholder="例 100" inputmode="decimal"><span>mm</span></div></div>
+      <div><label>路盤構成の厚さ</label><div class="affix-wrap"><input type="text" data-field="totT" value="${v('totT')}" placeholder="例 800" inputmode="decimal"><span>mm</span></div></div>
+      <div><label>路盤（砕石）厚</label><div class="fixed-value" data-out="rbT">―</div></div>
       ${num('W','W（幅）','0.60')}
       ${num('L','L（延長）','10.0')}
       ${num('dp','DP','0.80')}
       ${num('dph','配管下H','0.30')}
       <div><label>床付け（DP＋配管下H）</label><div class="fixed-value" data-out="yuka">―</div></div>
+      <div><label>路床厚（床付け−構成）</label><div class="fixed-value" data-out="rsT">―</div></div>
       ${num('pipeL','配管延長','10.0')}
       <div class="full"><label>備考</label><input type="text" data-field="note" value="${v('note')}"></div>
       <div class="full" data-out="dim" style="font-size:13px;font-weight:700;color:var(--navy);line-height:1.6;"></div>
+      <div class="full" data-out="qty" style="font-size:13px;color:#14532d;background:#f0fdf4;border:1px solid #bbf7d0;border-radius:6px;padding:6px 8px;line-height:1.6;display:none;"></div>
       <div class="full" data-out="warn" style="font-size:12px;color:var(--danger);display:none;"></div>
       <div class="full" data-out="from" style="font-size:12px;color:#0369a1;display:none;"></div>
     </div>
@@ -1634,9 +1718,10 @@ function _specRead(card){
   const ts = card.querySelector('[data-field="type-select"]').value;
   const s = { pat: card.dataset.pat || 'n' };
   SPEC_FIELDS.forEach(k => { s[k] = (k === 'type') ? (ts === '__free__' ? g('type-free') : ts) : g(k); });
+  if (s.kbn !== 'hon') s.kbn = 'kari';
   return s;
 }
-function _specHas(s){ return SPEC_FIELDS.some(k => String((s || {})[k] || '').trim()); }
+function _specHas(s){ return SPEC_FIELDS.some(k => k !== 'kbn' && String((s || {})[k] || '').trim()); }
 function collectSpecs(){
   return [...document.querySelectorAll('#specList .pipe-card')].map(_specRead).filter(_specHas);
 }
@@ -1647,6 +1732,21 @@ function updateSpecs(){
     const s = _specRead(card), y = _specYuka(s);
     card.querySelector('[data-out="yuka"]').textContent = y == null ? '―' : _specFmt(y) + ' m';
     card.querySelector('[data-out="dim"]').textContent = _specDimText(s);
+    const q = _specQty(s), qb = card.querySelector('[data-out="qty"]');
+    card.querySelector('[data-out="rbT"]').textContent = q.rbT == null ? '―' : q.rbT + ' mm';
+    card.querySelector('[data-out="rsT"]').textContent = q.rsT == null ? '―' : q.rsT + ' mm';
+    const parts = [];
+    if (q.as != null) parts.push('AS ' + _r2(q.as).toFixed(2) + 't');
+    if (q.rb != null) parts.push('路盤 ' + _r2(q.rb).toFixed(2) + 'm³');
+    if (q.rs != null) parts.push('路床 ' + _r2(q.rs).toFixed(2) + 'm³');
+    if (q.pipe != null) parts.push('配管 ' + _r2(q.pipe).toFixed(2) + 'm');
+    let need = '';
+    if (s.type && q.asT == null) need = '⚠ AS厚を入れてください';
+    else if (s.type && q.totT == null) need = '⚠ 路盤構成の厚さを入れてください';
+    else if (s.type && !(s.W && s.L)) need = 'W・L を入れると数量が出ます';
+    qb.style.display = (parts.length || need) ? '' : 'none';
+    qb.innerHTML = parts.length ? '📐 ' + escapeHtml(parts.join('　')) + ((q.rb != null || q.rs != null) ? '<span style="font-size:11px;color:#4b5563;">　※路盤・路床は嵩増1.25込</span>' : '') + (need ? '<br>' : '') : '';
+    if (need) qb.insertAdjacentHTML('beforeend', '<span style="color:#b45309;">' + escapeHtml(need) + '</span>');
     // mm で入れた・数字でない、の取り違えに気づけるようにする
     const bad = [];
     [['W','W',10],['L','L',500],['dp','DP',10],['dph','配管下H',5],['pipeL','配管延長',500]].forEach(x => {
@@ -1661,6 +1761,20 @@ function updateSpecs(){
   });
   const tot = _specPipeTotal(collectSpecs());
   document.getElementById('specTotal').textContent = tot == null ? '' : '配管延長 計 ' + _specFmt(tot) + 'm';
+  const qt = _specQtyTotal(collectSpecs()), box = document.getElementById('specQtyTotal');
+  if (box) {
+    const any = qt.n.as || qt.n.rb || qt.n.rs || qt.n.pipe;
+    box.style.display = any ? '' : 'none';
+    box.textContent = any ? '本日の数量（概算）　' + _specQtyText(qt) : '';
+  }
+}
+// 路盤構成・仮本を選び直したら AS厚・構成厚をマスタ（自由入力なら「80型」→800mm）から入れ直す
+function _specApplyType(card, force){
+  const s = _specRead(card), inf = _specTypeInfo(s.type, s.kbn);
+  if (!inf) return;
+  const a = card.querySelector('[data-field="asT"]'), t = card.querySelector('[data-field="totT"]');
+  if (inf.asT != null && (force || !a.value.trim())) a.value = inf.asT;
+  if (inf.totT != null && (force || !t.value.trim())) t.value = inf.totT;
 }
 function populateSpecs(list){
   document.getElementById('specList').innerHTML = '';
@@ -1680,6 +1794,7 @@ function _specFill(card, e){
     } else card.querySelector(`[data-field="${k}"]`).value = e[k];
     filled.push(names[k]);
   });
+  if (filled.indexOf('路盤構成') >= 0) _specApplyType(card, false);
   if (filled.length) {
     const f = card.querySelector('[data-out="from"]');
     f.style.display = '';
@@ -1851,31 +1966,35 @@ document.addEventListener('change', e => {
   const card = t.closest('#specList .pipe-card');
   if (!card) return;
   if (t.dataset.field === 'type-select') card.querySelector('[data-field="type-free"]').style.display = t.value === '__free__' ? 'block' : 'none';
+  if (t.dataset.field === 'type-select' || t.dataset.field === 'type-free' || t.dataset.field === 'kbn') _specApplyType(card, true);
   if (t.dataset.field === 'hata') _specFillByHata(card).catch(err => console.warn('[spec]', err));
   updateSpecs();
 });
 
 /* ---- PDF・CSV ---- */
 function specsSummary(list){
-  return (list || []).map(s => [s.hata ? 'No.' + s.hata : '', s.type ? '路盤構成:' + s.type : '', _specDimText(s),
+  return (list || []).map(s => [s.hata ? 'No.' + s.hata : '', s.type ? '路盤構成:' + s.type + (s.kbn === 'hon' ? '（本復旧）' : '') : '',
+    (s.asT || s.totT) ? 'AS厚' + (s.asT || '―') + 'mm／構成厚' + (s.totT || '―') + 'mm' : '', _specDimText(s),
     s.pipeL ? '配管延長=' + _specM(s.pipeL) : '', s.note].filter(Boolean).join(' ')).join(' / ');
 }
 function buildSpecPrintHTML(r){
   const list = (r.workSpecs && r.workSpecs.length) ? r.workSpecs : [{}];
   const g = v => v ? escapeHtml(v) : '';
+  const q2 = n => n == null ? '' : _r2(n).toFixed(2);
   const rows = list.map(s => {
-    const y = _specYuka(s);
-    return `<tr><td>${g(s.hata)}</td><td>${g(s.type)}</td><td>${g(_specM(s.W))}</td><td>${g(_specM(s.L))}</td>
+    const y = _specYuka(s), q = _specQty(s);
+    return `<tr><td>${g(s.hata)}</td><td>${g(s.type)}${(q.asT != null || q.totT != null) ? '<br><span style="font-size:8px;">AS ' + (q.asT == null ? '―' : q.asT) + '＋路盤 ' + (q.rbT == null ? '―' : q.rbT) + '（計 ' + (q.totT == null ? '―' : q.totT) + 'mm）' + (s.kbn === 'hon' ? ' 本復旧' : '') + '</span>' : ''}</td><td>${g(_specM(s.W))}</td><td>${g(_specM(s.L))}</td>
       <td>${y == null ? '' : _specFmt(y) + 'm'}${(s.dp || s.dph) ? '<br><span style="font-size:8px;">（DP ' + (g(_specM(s.dp)) || '―') + '＋管下H ' + (g(_specM(s.dph)) || '―') + '）</span>' : ''}</td>
+      <td>${q2(q.as)}</td><td>${q2(q.rb)}</td><td>${q2(q.rs)}</td>
       <td>${g(_specM(s.pipeL))}</td><td>${g(s.note)}</td></tr>`;
   }).join('');
-  const tot = list.length > 1 ? _specPipeTotal(list) : null;
+  const qt = _specQtyTotal(list), qs = k => qt.n[k] ? qt[k].toFixed(2) : '';
   return `
     <div class="p-section">
       <div class="p-head">本日の施工情報</div>
       <table class="p-pipe">
-        <thead><tr><th>旗揚げ</th><th>路盤構成</th><th>W</th><th>L</th><th>床付け（DP＋配管下H）</th><th>配管延長</th><th>備考</th></tr></thead>
-        <tbody>${rows}${tot == null ? '' : `<tr><td colspan="5" style="text-align:right;font-weight:700;">配管延長 合計</td><td style="font-weight:700;">${_specFmt(tot)}m</td><td></td></tr>`}</tbody>
+        <thead><tr><th>旗揚げ</th><th>路盤構成</th><th>W</th><th>L</th><th>床付け（DP＋配管下H）</th><th>AS(t)</th><th>路盤(m³)<br><span style="font-size:7px;">嵩増1.25</span></th><th>路床(m³)<br><span style="font-size:7px;">嵩増1.25</span></th><th>配管延長</th><th>備考</th></tr></thead>
+        <tbody>${rows}${(qt.n.as || qt.n.rb || qt.n.rs || qt.n.pipe) ? `<tr><td colspan="5" style="text-align:right;font-weight:700;">合計</td><td style="font-weight:700;">${qs('as')}</td><td style="font-weight:700;">${qs('rb')}</td><td style="font-weight:700;">${qs('rs')}</td><td style="font-weight:700;">${qt.n.pipe ? qs('pipe') + 'm' : ''}</td><td></td></tr>` : ''}</tbody>
       </table>
     </div>`;
 }
@@ -2172,6 +2291,8 @@ function collectFormData(){
   };
   DYNAMIC_SECTIONS.forEach(cfg => { data[cfg.key] = collectDynSection(cfg.key); });
   data.orderRef = ORDER_REF || null;   // 発注計算の参考値（PDF・復元でも持ち回る）
+  const qt = _specQtyTotal(data.workSpecs);   // 本日の数量（20日締め集計に使う）
+  data.qty = { as:qt.n.as ? qt.as : null, rb:qt.n.rb ? qt.rb : null, rs:qt.n.rs ? qt.rs : null, pipe:qt.n.pipe ? qt.pipe : null };
   return data;
 }
 function normalizeWitnesses(data){
@@ -2412,7 +2533,8 @@ function downloadCSV(filename, rows){
 }
 const CSV_HEADERS_BASE1 = ['作業日','現場名','現場責任者','施工班職長名','作業人員','天候','気温','開始','終了','使用機械・重機','立会者','本日の作業内容','本日の施工情報','安全確認・架空線・既設埋設配管有無'];
 const CSV_HEADERS_BASE2 = ['使用配管数・管種','イレギュラー事項','気づいたこと・今日思ったこと','明日の作業内容','作成者'];
-const CSV_HEADERS = [...CSV_HEADERS_BASE1, ...DYNAMIC_SECTIONS.map(c=>c.title), ...CSV_HEADERS_BASE2];
+const CSV_HEADERS_QTY = ['AS(t)','路盤・砕石(m3)嵩増1.25','路床(m3)嵩増1.25','配管延長(m)'];
+const CSV_HEADERS = [...CSV_HEADERS_BASE1, ...DYNAMIC_SECTIONS.map(c=>c.title), ...CSV_HEADERS_BASE2, ...CSV_HEADERS_QTY];
 function witnessesSummary(r){
   const list = normalizeWitnesses(r);
   if(!list.length) return '';
@@ -2422,7 +2544,126 @@ function reportToRow(r){
   const dynValues = DYNAMIC_SECTIONS.map(cfg => dynSectionSummary(r[cfg.key], cfg.fields));
   return [r.workDate, r.siteName, r.chief, r.worker, r.workerCount, r.weather, r.temp, r.timeStart, r.timeEnd, r.machinery, witnessesSummary(r), r.workContent, specsSummary(r.workSpecs), r.safety,
     ...dynValues,
-    pipesSummary(r.pipes), r.irregular, r.notice, r.tomorrow, r.creator];
+    pipesSummary(r.pipes), r.irregular, r.notice, r.tomorrow, r.creator, ..._reportQtyRow(r)];
+}
+function _reportQtyRow(r){
+  const t = _specQtyTotal(r.workSpecs);
+  return ['as','rb','rs','pipe'].map(k => t.n[k] ? t[k].toFixed(2) : '');
+}
+
+/* =====================================================================
+   20日締め集計（関電工）：前月21日〜当月20日の日報の数量を合計する
+   ===================================================================== */
+function _ymd(d){ return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2,'0') + '-' + String(d.getDate()).padStart(2,'0'); }
+// 締め月 ym（'2026-12'）の期間。12月度＝11/21〜12/20
+function _closePeriod(ym){
+  const [y, m] = ym.split('-').map(Number);
+  return { from:_ymd(new Date(y, m - 2, SPEC_CLOSE_DAY + 1)), to:_ymd(new Date(y, m - 1, SPEC_CLOSE_DAY)) };
+}
+function _closeMonthOf(dateStr){
+  const d = dateStr ? new Date(dateStr + 'T00:00:00') : new Date();
+  const m = d.getDate() > SPEC_CLOSE_DAY ? new Date(d.getFullYear(), d.getMonth() + 1, 1) : d;
+  return m.getFullYear() + '-' + String(m.getMonth() + 1).padStart(2,'0');
+}
+function initClosePanel(){
+  const ms = document.getElementById('closeMonth'), ss = document.getElementById('closeSite');
+  if (!ms || !ss) return;
+  const list = loadReports();
+  if (!ms.options.length) {
+    const cur = _closeMonthOf(todayStr()), months = {};
+    months[cur] = 1;
+    list.forEach(r => { if (r.workDate) months[_closeMonthOf(r.workDate)] = 1; });
+    Object.keys(months).sort().reverse().forEach(ym => {
+      const p = _closePeriod(ym), [y, m] = ym.split('-');
+      ms.insertAdjacentHTML('beforeend', `<option value="${ym}">${y}年${Number(m)}月度（${p.from.slice(5).replace('-','/')}〜${p.to.slice(5).replace('-','/')}）</option>`);
+    });
+    ms.value = cur;
+  }
+  const keep = ss.value, names = {};
+  list.forEach(r => { const n = (r.siteName || '').trim(); if (n) names[n] = 1; });
+  ss.innerHTML = '<option value="">すべての現場</option>' + Object.keys(names).sort((a,b) => a.localeCompare(b,'ja'))
+    .map(n => `<option value="${escapeHtml(n)}">${escapeHtml(n)}</option>`).join('');
+  if (keep && names[keep]) ss.value = keep;
+  else { const cur = document.getElementById('siteName').value.trim(); if (names[cur]) ss.value = cur; }
+}
+let _closeRows = [];
+async function runCloseSum(useCloud){
+  const ym = document.getElementById('closeMonth').value, site = document.getElementById('closeSite').value;
+  const box = document.getElementById('closeResult');
+  if (!ym) return;
+  const p = _closePeriod(ym);
+  const inRange = r => r.workDate && r.workDate >= p.from && r.workDate <= p.to && (!site || _norm(r.siteName) === _norm(site));
+  const by = {};
+  loadReports().filter(inRange).forEach(r => { by[r.id] = r; });
+  let note = '';
+  if (useCloud) {
+    const db = _initFb();
+    if (!db || !_isAdmin) note = '※ クラウドは管理者ログイン時のみ読めます。この端末の日報だけで集計しました。';
+    else {
+      box.textContent = 'クラウドから読み込んでいます…';
+      try {
+        const snap = await db.collection(REPORT_COL).where('workDate', '>=', p.from).where('workDate', '<=', p.to).get();
+        let n = 0;
+        snap.forEach(d => { const r = d.data(); if (inRange(r) && !by[r.id]) { by[r.id] = r; n++; } });
+        note = '☁ クラウドから他の端末の日報 ' + n + '件を加えました。';
+      } catch(e) { note = '※ クラウドの読み込みに失敗しました（' + (e.message || e) + '）。この端末の日報だけで集計しました。'; }
+    }
+  }
+  const rows = Object.keys(by).map(k => by[k]).sort((a,b) => (a.workDate || '').localeCompare(b.workDate || '') || (a.siteName || '').localeCompare(b.siteName || '', 'ja'));
+  _closeRows = rows.map(r => ({ date:r.workDate, site:r.siteName || '', worker:r.worker || '', t:_specQtyTotal(r.workSpecs) }));
+  const sum = { as:0, rb:0, rs:0, pipe:0, n:{ as:0, rb:0, rs:0, pipe:0 } };
+  _closeRows.forEach(x => ['as','rb','rs','pipe'].forEach(k => { if (x.t.n[k]) { sum[k] += x.t[k]; sum.n[k]++; } }));
+  ['as','rb','rs','pipe'].forEach(k => { sum[k] = _r2(sum[k]); });
+  _closeRows.sum = sum; _closeRows.period = p; _closeRows.site = site; _closeRows.ym = ym;
+  const c = (x, k) => x.t.n[k] ? x.t[k].toFixed(2) : '―';
+  const [y, m] = ym.split('-');
+  box.innerHTML = `<div style="font-weight:700;margin-bottom:6px;">${y}年${Number(m)}月度　${p.from.replace(/-/g,'/')}〜${p.to.replace(/-/g,'/')}　${escapeHtml(site || 'すべての現場')}　日報 ${rows.length}件</div>`
+    + (rows.length ? `<div style="font-size:15px;font-weight:700;color:#14532d;background:#f0fdf4;border:1.5px solid #86efac;border-radius:8px;padding:8px 10px;margin-bottom:8px;line-height:1.6;">${escapeHtml(_specQtyText(sum))}</div>
+      <div style="overflow-x:auto;"><table style="width:100%;border-collapse:collapse;font-size:12px;background:#fff;">
+      <thead><tr style="background:#eef2f7;"><th style="padding:4px;text-align:left;">作業日</th><th style="padding:4px;text-align:left;">現場</th><th style="padding:4px;">AS(t)</th><th style="padding:4px;">路盤(m³)*</th><th style="padding:4px;">路床(m³)*</th><th style="padding:4px;">配管(m)</th></tr></thead>
+      <tbody>${_closeRows.map(x => `<tr style="border-top:1px solid #e5e7eb;"><td style="padding:4px;">${escapeHtml(x.date)}</td><td style="padding:4px;">${escapeHtml(x.site)}</td><td style="padding:4px;text-align:right;">${c(x,'as')}</td><td style="padding:4px;text-align:right;">${c(x,'rb')}</td><td style="padding:4px;text-align:right;">${c(x,'rs')}</td><td style="padding:4px;text-align:right;">${c(x,'pipe')}</td></tr>`).join('')}</tbody>
+      </table></div>
+      <div style="font-size:11px;color:#666;margin-top:4px;">* 嵩増し1.25込みの概算</div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px;">
+        <button class="btn btn-secondary btn-sm" onclick="printClose()">🖨 PDF（A4 1枚）</button>
+        <button class="btn btn-ghost btn-sm" onclick="exportCloseCSV()">CSV（Excel）</button>
+      </div>`
+      : '<div style="color:#666;">この期間の日報がありません。</div>')
+    + (note ? `<div style="font-size:12px;color:#5a7ea6;margin-top:6px;">${escapeHtml(note)}</div>` : '');
+}
+// 20日締めを A4 1枚に（日ごとの行＋合計）。現場を選んでいないときは現場ごとの小計も付ける
+function printClose(){
+  if (!_closeRows.length) return;
+  const R = _closeRows, p = R.period, [y, m] = R.ym.split('-');
+  const f = (t, k) => t.n[k] ? t[k].toFixed(2) : '';
+  const tr = (cells, bold) => '<tr>' + cells.map((c, i) => `<td style="${i > 1 ? 'text-align:right;' : ''}${bold ? 'font-weight:700;background:#f1f5f9;' : ''}">${escapeHtml(c)}</td>`).join('') + '</tr>';
+  let body = R.map(x => tr([x.date.replace(/-/g,'/'), x.site, f(x.t,'as'), f(x.t,'rb'), f(x.t,'rs'), f(x.t,'pipe')])).join('');
+  if (!R.site) {
+    const sites = {};
+    R.forEach(x => { const t = sites[x.site] || (sites[x.site] = { as:0, rb:0, rs:0, pipe:0, n:{ as:0, rb:0, rs:0, pipe:0 } });
+      ['as','rb','rs','pipe'].forEach(k => { if (x.t.n[k]) { t[k] += x.t[k]; t.n[k]++; } }); });
+    const keys = Object.keys(sites);
+    if (keys.length > 1) body += keys.map(k => { const t = sites[k]; ['as','rb','rs','pipe'].forEach(q => t[q] = _r2(t[q])); return tr(['小計', k, f(t,'as'), f(t,'rb'), f(t,'rs'), f(t,'pipe')]); }).join('');
+  }
+  body += tr(['合計', R.length + '日報', f(R.sum,'as'), f(R.sum,'rb'), f(R.sum,'rs'), f(R.sum,'pipe')], true);
+  document.getElementById('printArea').innerHTML = `
+    <div class="p-title">作業日報 数量集計（20日締め）</div>
+    <div style="font-size:12px;margin-bottom:8px;">${y}年${Number(m)}月度　${p.from.replace(/-/g,'/')} 〜 ${p.to.replace(/-/g,'/')}　／　現場：${escapeHtml(R.site || 'すべての現場')}</div>
+    <div style="font-size:14px;font-weight:700;border:1.5px solid #333;padding:6px 8px;margin-bottom:8px;">${escapeHtml(_specQtyText(R.sum))}</div>
+    <table class="p-pipe" style="width:100%;">
+      <thead><tr><th>作業日</th><th>現場</th><th>AS(t)</th><th>路盤・砕石(m³)</th><th>路床(m³)</th><th>配管延長(m)</th></tr></thead>
+      <tbody>${body}</tbody>
+    </table>
+    <div style="font-size:9px;color:#555;margin-top:6px;">概算数量（日報の本日の施工情報から集計）。AS＝W×L×AS厚×2.46t/m³、路盤・路床は嵩増し1.25込み、冬季係数なし。厳密な数量は計算シート（発注計算）による。</div>`;
+  window.print();
+}
+function exportCloseCSV(){
+  if (!_closeRows.length) return;
+  const f = (t, k) => t.n[k] ? t[k].toFixed(2) : '';
+  const rows = [['作業日','現場名','施工班職長名', ...CSV_HEADERS_QTY]]
+    .concat(_closeRows.map(x => [x.date, x.site, x.worker, f(x.t,'as'), f(x.t,'rb'), f(x.t,'rs'), f(x.t,'pipe')]))
+    .concat([['合計（' + _closeRows.period.from + '〜' + _closeRows.period.to + '）', _closeRows.site || 'すべての現場', '', f(_closeRows.sum,'as'), f(_closeRows.sum,'rb'), f(_closeRows.sum,'rs'), f(_closeRows.sum,'pipe')]]);
+  downloadCSV(`作業日報_20日締め集計_${_closeRows.ym}_${_closeRows.site || '全現場'}.csv`, rows);
 }
 function exportSingleCSV(id){
   const r = loadReports().find(x=>x.id===id);
