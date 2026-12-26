@@ -1137,7 +1137,7 @@ function summarizeOrder(recs){
       return (r.pipes || []).map(p => ({
         mat:  p.mat || '',
         type: p.kind === '曲げ管' ? '曲げ管' : (p.kind === '直管' || !p.kind ? '直管' : p.kind),
-        size: String(p.diam || '').replace(/[^\d.]/g, ''),
+        size: _specSizeNorm(p.diam),
         qty:  p.N != null ? String(p.N) : '',
         meter: p.totalL ? String(p.totalL) : '',
         dp:    d.DP  != null ? d.DP  + 'm' : (d.DP1 != null ? d.DP1 + 'm' : ''),
@@ -1499,6 +1499,22 @@ function importPipesFromOrderRef(){
    ═══════════════════════════════════════════════════════════════ */
 const SPEC_FIELDS = ['hata','type','kbn','asT','totT','W','L','dp','dph','mat','ptype','size','pqty','pipeL','note'];
 const SPEC_PIPE_KEYS = ['mat','size','pqty'];   // これが1つでも入っていれば「使用配管あり」
+const PIPE_SIZES = ['75','100','150','200','250','300','BD管'];   // 呼び径の選択肢（ほかはフリー入力）
+// 「Φ150」「１５０」→「150」。数字でなければ書かれたとおり（BD管など）
+function _specSizeNorm(v){
+  const t = String(v == null ? '' : v).normalize('NFKC').trim();
+  const n = t.replace(/[Φφ∅ø\s]/g, '').replace(/mm$/i, '');
+  return /^\d+(\.\d+)?$/.test(n) ? String(+n) : t;
+}
+function _specSizeText(v){ const t = _specSizeNorm(v); return !t ? '' : (/^\d/.test(t) ? 'Φ' + t : t); }
+function _specSizeSel(v){ const t = _specSizeNorm(v); return !t ? '' : (PIPE_SIZES.indexOf(t) >= 0 ? t : 'フリー入力'); }
+// 呼び径の選択欄。attr は data-field か data-pf
+function _specSizeHTML(attr, v){
+  const sel = _specSizeSel(v);
+  return `<select ${attr}="size-select"><option value="">― 選択 ―</option>${PIPE_SIZES.map(o => `<option value="${o}" ${o === sel ? 'selected' : ''}>${/^\d/.test(o) ? 'Φ' + o : o}</option>`).join('')}<option value="フリー入力" ${sel === 'フリー入力' ? 'selected' : ''}>フリー入力</option></select>
+    <input type="text" ${attr}="size-free" value="${sel === 'フリー入力' ? escapeHtml(String(v)) : ''}" placeholder="呼び径を入力（例 Φ125）" style="display:${sel === 'フリー入力' ? 'block' : 'none'};margin-top:6px;">`;
+}
+function _specSizeRead(get){ const ss = get('size-select'); return ss === 'フリー入力' ? get('size-free') : ss; }
 const SPEC_STD_TYPES = ['85型','40型','30型','20型','14型'];
 const SPEC_PAT_LABEL = { n:'', ns:'特殊部', k:'勾配', ks:'勾配特殊部', hp:'' };
 
@@ -1538,7 +1554,7 @@ function _specPipeLen(s){
 }
 // 1行：「PV 直管 Φ150 10本 50m」
 function _specLineText(l){
-  return [l.mat, _specLineHas(l) ? l.ptype : '', l.size ? 'Φ' + l.size : '', l.pqty ? l.pqty + '本' : '', l.pipeL ? _specM(l.pipeL) : ''].filter(Boolean).join(' ');
+  return [l.mat, _specLineHas(l) ? l.ptype : '', _specSizeText(l.size), l.pqty ? l.pqty + '本' : '', l.pipeL ? _specM(l.pipeL) : ''].filter(Boolean).join(' ');
 }
 function _specPipeText(s, sep){ return _specLines(s).map(_specLineText).filter(Boolean).join(sep || '、'); }
 // 日報の pipes（PDF・CSV・他アプリ向けの旧形式）は施工情報から作る。入力は施工情報の1か所だけ
@@ -1701,7 +1717,7 @@ function specRowTemplate(id, d){
       <div><label>管種</label><select data-field="mat">${_specMatOpts(d.mat)}</select></div>
       <div><label>品種</label><select data-field="ptype-select">${PIPE_TYPE_OPTIONS.map(o => `<option value="${o}" ${o === _specPtypeSel(d.ptype) ? 'selected' : ''}>${o}</option>`).join('')}</select>
         <input type="text" data-field="ptype-free" value="${_specPtypeSel(d.ptype) === 'フリー入力' ? v('ptype') : ''}" placeholder="品種を入力" style="display:${_specPtypeSel(d.ptype) === 'フリー入力' ? 'block' : 'none'};margin-top:6px;"></div>
-      <div><label>呼び径</label><div class="affix-wrap"><span>Φ</span><input type="text" data-field="size" value="${v('size')}" placeholder="150" inputmode="decimal"></div></div>
+      <div><label>呼び径</label>${_specSizeHTML('data-field', d.size)}</div>
       <div><label>本数</label><div class="affix-wrap"><input type="text" data-field="pqty" value="${v('pqty')}" placeholder="10" inputmode="numeric"><span>本</span></div></div>
       ${num('pipeL','配管延長','10.0')}
       <div class="full" data-more>${(Array.isArray(d.morePipes) ? d.morePipes : []).map(specPipeRowHTML).join('')}</div>
@@ -1729,7 +1745,7 @@ function specPipeRowHTML(l){
       <div><label>管種</label><select data-pf="mat">${_specMatOpts(l.mat)}</select></div>
       <div><label>品種</label><select data-pf="ptype-select">${PIPE_TYPE_OPTIONS.map(o => `<option value="${o}" ${o === sel ? 'selected' : ''}>${o}</option>`).join('')}</select>
         <input type="text" data-pf="ptype-free" value="${sel === 'フリー入力' ? v('ptype') : ''}" placeholder="品種を入力" style="display:${sel === 'フリー入力' ? 'block' : 'none'};margin-top:6px;"></div>
-      <div><label>呼び径</label><div class="affix-wrap"><span>Φ</span><input type="text" data-pf="size" value="${v('size')}" placeholder="100" inputmode="decimal"></div></div>
+      <div><label>呼び径</label>${_specSizeHTML('data-pf', l.size)}</div>
       <div><label>本数</label><div class="affix-wrap"><input type="text" data-pf="pqty" value="${v('pqty')}" placeholder="5" inputmode="numeric"><span>本</span></div></div>
       <div><label>配管延長</label><div class="affix-wrap"><input type="text" data-pf="pipeL" value="${v('pipeL')}" placeholder="5.0" inputmode="decimal"><span>m</span></div></div>
     </div>
@@ -1753,7 +1769,7 @@ function _specReadMore(card){
   return [...card.querySelectorAll('[data-more] .spec-pipe-row')].map(row => {
     const g = k => row.querySelector(`[data-pf="${k}"]`).value.trim();
     const ps = g('ptype-select');
-    const l = { mat:g('mat'), ptype:ps === 'フリー入力' ? g('ptype-free') : ps, size:g('size'), pqty:g('pqty'), pipeL:g('pipeL') };
+    const l = { mat:g('mat'), ptype:ps === 'フリー入力' ? g('ptype-free') : ps, size:_specSizeRead(g), pqty:g('pqty'), pipeL:g('pipeL') };
     if (!_specLineHas(l)) l.ptype = '';
     return l;
   }).filter(l => _specLineHas(l) || l.pipeL);
@@ -1776,7 +1792,7 @@ function _specRead(card){
   const ts = card.querySelector('[data-field="type-select"]').value;
   const s = { pat: card.dataset.pat || 'n' };
   const ps = card.querySelector('[data-field="ptype-select"]').value;
-  SPEC_FIELDS.forEach(k => { s[k] = (k === 'type') ? (ts === '__free__' ? g('type-free') : ts) : (k === 'ptype') ? (ps === 'フリー入力' ? g('ptype-free') : ps) : g(k); });
+  SPEC_FIELDS.forEach(k => { s[k] = (k === 'type') ? (ts === '__free__' ? g('type-free') : ts) : (k === 'ptype') ? (ps === 'フリー入力' ? g('ptype-free') : ps) : (k === 'size') ? _specSizeRead(g) : g(k); });
   if (s.kbn !== 'hon') s.kbn = 'kari';
   if (!_specLineHas(s)) s.ptype = '';   // 品種は既定で「直管」が選ばれているので、配管が無ければ記録しない
   const more = _specReadMore(card);
@@ -1863,6 +1879,10 @@ function _specFill(card, e){
     } else if (k === 'ptype') {
       const sel = card.querySelector('[data-field="ptype-select"]'), fr = card.querySelector('[data-field="ptype-free"]');
       sel.value = _specPtypeSel(e.ptype); fr.value = sel.value === 'フリー入力' ? e.ptype : ''; fr.style.display = sel.value === 'フリー入力' ? 'block' : 'none';
+    } else if (k === 'size') {
+      const sel = card.querySelector('[data-field="size-select"]'), fr = card.querySelector('[data-field="size-free"]');
+      sel.value = _specSizeSel(e.size); fr.value = sel.value === 'フリー入力' ? e.size : ''; fr.style.display = sel.value === 'フリー入力' ? 'block' : 'none';
+      if (sel.value !== 'フリー入力') sel.value = _specSizeNorm(e.size);
     } else if (k === 'mat') {
       const sel = card.querySelector('[data-field="mat"]');
       if (![...sel.options].some(o => o.value === e.mat)) sel.insertAdjacentHTML('beforeend', `<option value="${escapeHtml(e.mat)}">${escapeHtml(e.mat)}</option>`);
@@ -1904,11 +1924,11 @@ function _specFromOrder(r){
   const pp = (r.pipes || []).filter(p => p && (p.mat || p.diam || p.N != null));
   if (pp.length) {
     const p0 = pp[0], kind = p => p.kind === '曲げ管' ? '曲げ管' : (p.kind === '直管' || !p.kind ? '直管' : p.kind);
-    Object.assign(out[0], { mat:p0.mat || '', ptype:kind(p0), size:String(p0.diam || '').replace(/[^\d.]/g, ''), pqty:p0.N != null ? String(p0.N) : '' });
+    Object.assign(out[0], { mat:p0.mat || '', ptype:kind(p0), size:_specSizeNorm(p0.diam), pqty:p0.N != null ? String(p0.N) : '' });
     // 配管ごとの延長が分かるときは行ごとに分ける（合計は今までどおり）
     if (pp.length > 1) {
       out[0].pipeL = p0.totalL ? _specFmt(Number(p0.totalL)) : '';
-      out[0].morePipes = pp.slice(1).map(p => ({ mat:p.mat || '', ptype:kind(p), size:String(p.diam || '').replace(/[^\d.]/g, ''), pqty:p.N != null ? String(p.N) : '', pipeL:p.totalL ? _specFmt(Number(p.totalL)) : '' }));
+      out[0].morePipes = pp.slice(1).map(p => ({ mat:p.mat || '', ptype:kind(p), size:_specSizeNorm(p.diam), pqty:p.N != null ? String(p.N) : '', pipeL:p.totalL ? _specFmt(Number(p.totalL)) : '' }));
     }
   }
   return out;
@@ -2058,6 +2078,8 @@ document.addEventListener('change', e => {
   if (!card) return;
   if (t.dataset.field === 'type-select') card.querySelector('[data-field="type-free"]').style.display = t.value === '__free__' ? 'block' : 'none';
   if (t.dataset.field === 'ptype-select') card.querySelector('[data-field="ptype-free"]').style.display = t.value === 'フリー入力' ? 'block' : 'none';
+  if (t.dataset.field === 'size-select') card.querySelector('[data-field="size-free"]').style.display = t.value === 'フリー入力' ? 'block' : 'none';
+  if (t.dataset.pf === 'size-select') t.closest('.spec-pipe-row').querySelector('[data-pf="size-free"]').style.display = t.value === 'フリー入力' ? 'block' : 'none';
   if (t.dataset.pf === 'ptype-select') t.closest('.spec-pipe-row').querySelector('[data-pf="ptype-free"]').style.display = t.value === 'フリー入力' ? 'block' : 'none';
   if (t.dataset.field === 'type-select' || t.dataset.field === 'type-free' || t.dataset.field === 'kbn') _specApplyType(card, true);
   if (t.dataset.field === 'hata') _specFillByHata(card).catch(err => console.warn('[spec]', err));
@@ -2612,7 +2634,7 @@ function csvEscape(v){
 }
 function pipesSummary(pipes){
   if(!pipes || !pipes.length) return '';
-  return pipes.map(p=>`${p.mat||''} ${p.type||''} ${p.size?'Φ'+p.size:''} ${p.qty||''}${p.unit||''} ${p.meter?p.meter+'m':''} DP:${p.dp||''} 管下H:${p.kanka||''} ${p.note||''}`.trim()).join(' / ');
+  return pipes.map(p=>`${p.mat||''} ${p.type||''} ${_specSizeText(p.size)} ${p.qty||''}${p.unit||''} ${p.meter?p.meter+'m':''} DP:${p.dp||''} 管下H:${p.kanka||''} ${p.note||''}`.trim()).join(' / ');
 }
 function downloadCSV(filename, rows){
   const bom = '\uFEFF';
@@ -2930,7 +2952,7 @@ function buildPrintHTML(r){
   const pipes = (r.pipes && r.pipes.length) ? r.pipes : [{}];
   const pipeRows = pipes.map(p=>`
     <tr>
-      <td>${g(p.mat)}</td><td>${g(p.type)}</td><td>${p.size?('Φ'+g(p.size)):''}</td><td>${g(p.qty)}</td><td>${g(p.unit)}</td>
+      <td>${g(p.mat)}</td><td>${g(p.type)}</td><td>${g(_specSizeText(p.size))}</td><td>${g(p.qty)}</td><td>${g(p.unit)}</td>
       <td>${p.meter?(g(p.meter)+'m'):''}</td><td>${g(p.dp)}</td><td>${g(p.kanka)}</td><td>${g(p.note)}</td>
     </tr>`).join('');
 
