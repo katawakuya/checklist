@@ -239,6 +239,11 @@
   #specList .pipe-grid .affix-wrap:focus-within input{ background:#fff; }
   #specList .pipe-grid .spec-miss, #specList .pipe-grid .affix-wrap.spec-miss, #specList .pipe-grid .affix-wrap.spec-miss input{ background:#fff3e0 !important; border-color:#f59e0b !important; }
   #specList .pipe-grid .affix-wrap.spec-miss{ border-width:2px; }
+  .mode-tabs{ display:flex; gap:6px; width:100%; }
+  .mode-tab{ flex:1; border:2px solid var(--navy); background:#fff; color:var(--navy); border-radius:10px; padding:10px 6px; font-family:inherit; font-size:15px; font-weight:800; cursor:pointer; line-height:1.3; }
+  .mode-tab small{ display:block; font-size:11px; font-weight:600; opacity:.85; }
+  .mode-tab.active{ background:var(--navy); color:#fff; }
+  .spec-sub{ font-size:12px; font-weight:800; color:var(--navy); border-top:1px dashed #cbd5e1; padding-top:6px; margin-top:2px; }
   .spec-legend{ display:flex; gap:10px; flex-wrap:wrap; font-size:12px; color:#444; margin:0 0 10px; }
   .spec-legend i{ display:inline-block; width:14px; height:14px; border-radius:3px; vertical-align:-2px; margin-right:4px; border:1.5px solid; }
   .pipe-grid .fixed-value{
@@ -589,18 +594,22 @@
   <div class="view active" id="view-form">
 
     <div id="viewSwitchBar" style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:0 0 12px;">
-      <button type="button" id="btnViewBasic" class="btn btn-secondary" onclick="setReportView('basic')"
-        style="flex:1;min-width:150px;">📝 基本入力事項表示</button>
-      <button type="button" id="btnViewDump" class="btn btn-secondary" onclick="setReportView('dump')"
-        style="flex:1;min-width:170px;">🚚 ダンプ・配管のみ表示</button>
-      <button type="button" id="btnViewAll" class="btn btn-secondary" onclick="setReportView('all')"
-        style="flex:1;min-width:130px;">📋 すべて表示</button>
-      <button type="button" id="hideZeroBtn" class="btn btn-secondary" onclick="toggleHideZero()"
-        style="flex:1;min-width:170px;">🚫 0台・0㎥の行を隠す</button>
+      <div class="mode-tabs">
+        <button type="button" id="btnModeGyosha" class="mode-tab" onclick="setReportMode('gyosha')">🏗 施工業者用<small>全項目を記入</small></button>
+        <button type="button" id="btnModeKanri" class="mode-tab" onclick="setReportMode('kanri')">📋 施工管理用<small>ダンプ台数・搬入数量なし</small></button>
+      </div>
+      <div id="gyoshaSub" style="display:flex;gap:8px;flex-wrap:wrap;width:100%;">
+        <button type="button" id="btnViewAll" class="btn btn-secondary" onclick="setReportView('all')"
+          style="flex:1;min-width:130px;">📋 すべて表示</button>
+        <button type="button" id="btnViewDump" class="btn btn-secondary" onclick="setReportView('dump')"
+          style="flex:1;min-width:170px;">🚚 ダンプ・搬入だけ表示</button>
+        <button type="button" id="hideZeroBtn" class="btn btn-secondary" onclick="toggleHideZero()"
+          style="flex:1;min-width:170px;">🚫 0台・0㎥の行を隠す</button>
+        <div id="hideZeroNote" style="width:100%;font-size:12px;color:#8a4b00;background:#fff3e0;
+          border:1px solid #ffcc80;border-radius:6px;padding:6px 10px;display:none;"></div>
+      </div>
       <div id="viewNote" style="width:100%;font-size:12px;color:#7a5c00;background:#fff8e1;
         border:1px solid #ffe082;border-radius:6px;padding:6px 10px;display:none;"></div>
-      <div id="hideZeroNote" style="width:100%;font-size:12px;color:#8a4b00;background:#fff3e0;
-        border:1px solid #ffcc80;border-radius:6px;padding:6px 10px;display:none;"></div>
     </div>
 
     <div class="section" data-sec="basic">
@@ -739,15 +748,6 @@
     </div>
 
     <div id="dynamicSections"></div>
-
-    <div class="section" data-sec="pipes">
-      <div class="section-head">
-        <span>使用配管数・管種</span></div>
-      <div class="section-body">
-        <div id="pipeList"></div>
-        <button type="button" class="add-pipe-btn" onclick="addPipeRow()">＋ 配管を追加</button>
-      </div>
-    </div>
 
     <div class="section" data-sec="irregular">
       <div class="section-head">
@@ -899,58 +899,7 @@ function switchTab(tab){
 /* ---------- pipe rows ---------- */
 const PIPE_TYPE_OPTIONS = ['直管','曲げ管','フリー入力'];   // 品種
 const PIPE_MATS = ['PV','ECVP'];                          // 管種（発注計算と共通）
-function pipeRowTemplate(id, data){
-  data = data || {};
-  const f = (k)=> data[k] ? String(data[k]).replace(/"/g,'&quot;') : '';
-  const typeVal = data.type || '';
-  const typeIsPreset = PIPE_TYPE_OPTIONS.slice(0,2).includes(typeVal);
-  const typeSelectVal = typeVal ? (typeIsPreset ? typeVal : 'フリー入力') : '直管';
-  const typeFreeVal = (typeVal && !typeIsPreset) ? typeVal : '';
-  const typeFreeShow = typeSelectVal === 'フリー入力';
-
-  return `
-  <div class="pipe-card" data-pipe-id="${id}">
-    <span class="pipe-num">#${document.querySelectorAll('#pipeList .pipe-card').length + 1}</span>
-    <div class="pipe-grid">
-      <div>
-        <label>管種</label>
-        <select data-field="mat">
-          <option value="">― 選択 ―</option>
-          ${PIPE_MATS.concat(data.mat && !PIPE_MATS.includes(data.mat) ? [data.mat] : []).map(o=>`<option value="${escapeHtml(o)}" ${o===data.mat?'selected':''}>${escapeHtml(o)}</option>`).join('')}
-        </select>
-      </div>
-      <div>
-        <label>品種</label>
-        <select data-field="type-select" onchange="togglePipeTypeFree('${id}')">
-          ${PIPE_TYPE_OPTIONS.map(o=>`<option value="${o}" ${o===typeSelectVal?'selected':''}>${o}</option>`).join('')}
-        </select>
-        <input type="text" data-field="type-free" value="${f2(typeFreeVal)}" placeholder="品種を入力" style="display:${typeFreeShow?'block':'none'};margin-top:6px;">
-      </div>
-      <div>
-        <label>呼び径</label>
-        <div class="affix-wrap"><span>Φ</span><input type="text" data-field="size" value="${f('size')}" placeholder="150" inputmode="decimal"></div>
-      </div>
-      <div><label>数量</label><input type="text" data-field="qty" value="${f('qty')}" placeholder="10" inputmode="numeric"></div>
-      <div><label>単位</label><div class="fixed-value">本</div></div>
-      <div>
-        <label>配管延長</label>
-        <div class="affix-wrap"><input type="text" data-field="meter" value="${f('meter')}" placeholder="50" inputmode="decimal"><span>m</span></div>
-      </div>
-      <div><label>埋設深さ(DP)</label><input type="text" data-field="dp" value="${f('dp')}" placeholder="0.80m"></div>
-      <div><label>管下H</label><input type="text" data-field="kanka" value="${f('kanka')}" placeholder="0.60m"></div>
-      <div class="full"><label>備考</label><input type="text" data-field="note" value="${f('note')}"></div>
-    </div>
-    <button type="button" class="pipe-remove" onclick="removePipeRow('${id}')">− この配管を削除</button>
-  </div>`;
-}
 function f2(v){ return v ? String(v).replace(/"/g,'&quot;') : ''; }
-function togglePipeTypeFree(id){
-  const card = document.querySelector(`.pipe-card[data-pipe-id="${id}"]`);
-  if(!card) return;
-  const sel = card.querySelector('[data-field="type-select"]');
-  const free = card.querySelector('[data-field="type-free"]');
-  free.style.display = (sel.value === 'フリー入力') ? 'block' : 'none';
-}
 
 /* ---------- witness rows ---------- */
 const WITNESS_ORG_PRESETS = ['関電工'];
@@ -1013,39 +962,6 @@ function collectWitnesses(){
   });
   return rows;
 }
-function addPipeRow(data){
-  const id = uid();
-  document.getElementById('pipeList').insertAdjacentHTML('beforeend', pipeRowTemplate(id, data));
-  renumberPipes();
-}
-function removePipeRow(id){
-  const el = document.querySelector(`.pipe-card[data-pipe-id="${id}"]`);
-  if(el) el.remove();
-  renumberPipes();
-}
-function renumberPipes(){
-  document.querySelectorAll('#pipeList .pipe-card').forEach((el,i)=>{
-    el.querySelector('.pipe-num').textContent = '#' + (i+1);
-  });
-}
-function collectPipes(){
-  const rows = [];
-  document.querySelectorAll('#pipeList .pipe-card').forEach(card=>{
-    const row = {};
-    const typeSel = card.querySelector('[data-field="type-select"]').value;
-    const typeFree = card.querySelector('[data-field="type-free"]').value.trim();
-    row.type = (typeSel === 'フリー入力') ? typeFree : typeSel;
-    row.mat = card.querySelector('[data-field="mat"]').value;
-    row.unit = '本';
-    card.querySelectorAll('input[data-field]:not([data-field="type-free"])').forEach(inp=>{
-      row[inp.dataset.field] = inp.value.trim();
-    });
-    const hasContent = row.mat || row.type || row.size || row.qty || row.meter || row.dp || row.kanka || row.note;
-    if(hasContent) rows.push(row);
-  });
-  return rows;
-}
-
 /* ---------- select+free-text helper ---------- */
 function toggleFree(selectId, freeId){
   const sel = document.getElementById(selectId).value;
@@ -1072,53 +988,63 @@ function setSelectFreeValue(selectId, freeId, value, presetOptions){
 const CHIEF_OPTIONS = ['三枝 裕太','佐藤 嘉秀'];
 const WEATHER_OPTIONS = ['晴れ','曇り','雨','雪','晴れのち曇り','曇りのち雨','荒天'];
 
-/* ---------- 表示切替：基本入力事項／ダンプ・配管／すべて ---------- */
-// dump モードで残すセクション（発注計算の参考値＋使用配管数。動的セクション群も表示）
-const VIEW_DUMP_KEEP  = ['orderref','pipes'];
-// basic モードで残すセクション（＝ダンプ・配管・参考値以外のすべて）
-const VIEW_BASIC_KEEP = ['basic','witness','work','workspec','safety','irregular','notice','tomorrow','creator'];
+/* ---------- 施工業者用／施工管理用 ----------
+   施工業者用：全項目を記入（ダンプ台数・搬入数量も）。「ダンプ・搬入だけ表示」で絞り込める
+   施工管理用：ダンプ台数・搬入数量・発注計算の参考値を出さない（画面・PDF・CSV）。入力済みの値は消さずに残す */
+const VIEW_DUMP_KEEP  = ['orderref'];
+const VIEW_KANRI_KEEP = ['basic','witness','work','workspec','safety','irregular','notice','tomorrow','creator'];
+let _reportMode = 'gyosha';
 let _reportView = 'all';
+function setReportMode(mode){
+  _reportMode = (mode === 'kanri') ? 'kanri' : 'gyosha';
+  try { localStorage.setItem('kanro_reportMode', _reportMode); } catch(e) {}
+  [['btnModeGyosha', _reportMode === 'gyosha'], ['btnModeKanri', _reportMode === 'kanri']].forEach(function(x){
+    const b = document.getElementById(x[0]);
+    if (b) b.classList.toggle('active', x[1]);
+  });
+  const sub = document.getElementById('gyoshaSub');
+  if (sub) sub.style.display = (_reportMode === 'kanri') ? 'none' : 'flex';
+  setReportView(_reportView);
+}
 function setReportView(mode){
-  _reportView = mode;
-  const isDump  = (mode === 'dump');
-  const isBasic = (mode === 'basic');
+  _reportView = (mode === 'dump') ? 'dump' : 'all';
+  const isKanri = (_reportMode === 'kanri');
+  const isDump  = !isKanri && _reportView === 'dump';
   document.querySelectorAll('.section[data-sec]').forEach(function(el){
     const key = el.dataset.sec;
     let show = true;
     if (isDump)  show = VIEW_DUMP_KEEP.indexOf(key) >= 0;
-    if (isBasic) show = VIEW_BASIC_KEEP.indexOf(key) >= 0;
+    if (isKanri) show = VIEW_KANRI_KEEP.indexOf(key) >= 0;
     el.style.display = show ? '' : 'none';
   });
-  // 動的セクション（既存アスファルト廃材搬出ダンプ台数〜）は basic では隠す
+  // ダンプ台数・搬入数量（動的セクション）は施工管理用では出さない
   const dyn = document.getElementById('dynamicSections');
-  if (dyn) dyn.style.display = isBasic ? 'none' : '';
-  // ボタンの見た目（選択中を強調）
-  [['btnViewBasic', isBasic], ['btnViewDump', isDump], ['btnViewAll', mode === 'all']]
-    .forEach(function(x){
-      const b = document.getElementById(x[0]);
-      if (!b) return;
-      b.classList.toggle('btn-primary',   x[1]);
-      b.classList.toggle('btn-secondary', !x[1]);
-    });
-  // 注記
+  if (dyn) dyn.style.display = isKanri ? 'none' : '';
+  [['btnViewDump', isDump], ['btnViewAll', !isDump]].forEach(function(x){
+    const b = document.getElementById(x[0]);
+    if (!b) return;
+    b.classList.toggle('btn-primary',   x[1]);
+    b.classList.toggle('btn-secondary', !x[1]);
+  });
   const note = document.getElementById('viewNote');
   if (note) {
-    if (isDump) {
+    if (isKanri) {
       note.style.display = '';
-      note.textContent = '🚚 ダンプ台数と使用配管数だけを表示しています。隠れている項目の入力内容は保持されます。';
-    } else if (isBasic) {
+      note.textContent = '📋 施工管理用：ダンプ台数・搬入数量・発注計算の参考値は表示しません（PDF・CSVにも出しません）。施工業者用で入力した値は消えずに残ります。';
+    } else if (isDump) {
       note.style.display = '';
-      note.textContent = '📝 ダンプ台数・使用配管数を除いた項目を表示しています。隠れている項目の入力内容は保持されます。';
+      note.textContent = '🚚 ダンプ台数・搬入数量だけを表示しています。使用配管は「本日の施工情報」で入力します。隠れている項目の入力内容は保持されます。';
     } else {
       note.style.display = 'none';
     }
   }
-  try { localStorage.setItem('kanro_reportView', mode); } catch(e) {}
+  try { localStorage.setItem('kanro_reportView', _reportView); } catch(e) {}
 }
 function restoreReportView(){
-  let m = 'all';
-  try { m = localStorage.getItem('kanro_reportView') || 'all'; } catch(e) {}
-  setReportView(m);
+  let m = 'gyosha', v = 'all';
+  try { m = localStorage.getItem('kanro_reportMode') || 'gyosha'; v = localStorage.getItem('kanro_reportView') || 'all'; } catch(e) {}
+  _reportView = (v === 'dump') ? 'dump' : 'all';   // 以前の「基本入力事項表示」はすべて表示に戻す
+  setReportMode(m);
 }
 
 /* ═══════════════════════════════════════════════════════════════
@@ -1212,7 +1138,8 @@ function summarizeOrder(recs){
         meter: p.totalL ? String(p.totalL) : '',
         dp:    d.DP  != null ? d.DP  + 'm' : (d.DP1 != null ? d.DP1 + 'm' : ''),
         kanka: d.DPH != null ? d.DPH + 'm' : (d.DPH1 != null ? d.DPH1 + 'm' : ''),
-        note: (p.name || '') + (r.hata ? ' No.' + r.hata : '')
+        note: (p.name || '') + (r.hata ? ' No.' + r.hata : ''),
+        hata: r.hata == null ? '' : String(r.hata).trim()
       }));
     }))
   };
@@ -1538,30 +1465,31 @@ function loadOrderRefCloud(){
     alert('クラウドからの読み込みに失敗しました。\n' + e.message);
   });
 }
-// 発注計算で入力済みの配管を日報の配管欄へ取り込む（同じ値を手入力しないため）
+// 発注計算で入力済みの配管を「本日の施工情報」の配管欄へ取り込む（同じ値を手入力しないため）
 function importPipesFromOrderRef(){
   const pipes = (ORDER_REF && ORDER_REF.pipes) || [];
   if (!pipes.length) { alert('取り込める配管がありません。'); return; }
-  const existing = collectPipes();
-  if (existing.length && !confirm('配管欄に入力済みの ' + existing.length + '件 があります。\n発注計算の配管 ' + pipes.length + '件 を後ろに追加しますか？')) return;
-  // 何も入っていない空の配管カードは取り除いてから追加する
-  document.querySelectorAll('#pipeList .pipe-card').forEach(card => {
-    const empty = [...card.querySelectorAll('input[data-field]')].every(i => !i.value.trim()) && !card.querySelector('[data-field="mat"]').value;
-    if (empty) card.remove();
+  let n = 0;
+  pipes.forEach(p => {
+    const h = p.hata != null && p.hata !== '' ? String(p.hata) : ((String(p.note || '').match(/No\.(\S+)\s*$/) || [])[1] || '');
+    const cards = [...document.querySelectorAll('#specList .pipe-card')];
+    const noPipe = c => !_specHasPipe(_specRead(c));
+    let card = (h && cards.find(c => _specRead(c).hata === h && noPipe(c))) || cards.find(c => !_specHas(_specRead(c)));
+    if (!card) card = addSpecRow({ hata:h });
+    if (_specFill(card, { hata:h, mat:p.mat, ptype:p.type, size:p.size, pqty:p.qty, pipeL:_specFmt(_specNum(p.meter)), from:'発注計算' }).length) n++;
   });
-  pipes.forEach(p => addPipeRow(p));
-  renumberPipes();
+  updateSpecs();
   try { scheduleDraftSave(); } catch (e) {}
-  showToast('発注計算から配管 ' + pipes.length + '件を取り込みました');
+  showToast(n ? '発注計算の配管を本日の施工情報に ' + n + '件入れました' : '新しく入れる値はありませんでした');
 }
-function clearOrderRef(){ ORDER_REF = null; renderOrderRef(); }
 
 /* ═══════════════════════════════════════════════════════════════
-   本日の施工情報（路盤構成・W×L×床付け・配管延長）
+   本日の施工情報（路盤構成・W×L×床付け・使用配管（管種・品種・呼び径・本数・配管延長））
    ・発注計算／チェックリストと 現場＋作業日＋旗揚げ番号 で値を共有する
    ・取り込みは空欄だけを埋める。日報の値を戻すときも他アプリの値は上書きしない
    ═══════════════════════════════════════════════════════════════ */
-const SPEC_FIELDS = ['hata','type','kbn','asT','totT','W','L','dp','dph','pipeL','note'];
+const SPEC_FIELDS = ['hata','type','kbn','asT','totT','W','L','dp','dph','mat','ptype','size','pqty','pipeL','note'];
+const SPEC_PIPE_KEYS = ['mat','size','pqty'];   // これが1つでも入っていれば「使用配管あり」
 const SPEC_STD_TYPES = ['85型','40型','30型','20型','14型'];
 const SPEC_PAT_LABEL = { n:'', ns:'特殊部', k:'勾配', ks:'勾配特殊部', hp:'' };
 
@@ -1583,6 +1511,41 @@ function _specDimText(s){
   const y = _specYuka(s);
   return 'W ' + (_specM(s.W) || '―') + ' × L ' + (_specM(s.L) || '―') + ' × 床付け ' + (y == null ? '―' : _specFmt(y) + 'm')
     + '（DP ' + (_specM(s.dp) || '―') + '＋管下H ' + (_specM(s.dph) || '―') + '）';
+}
+function _specHasPipe(s){ return SPEC_PIPE_KEYS.some(k => String((s || {})[k] || '').trim()); }
+// 「PV 直管 Φ150 10本 50m」
+function _specPipeText(s, withL){
+  const a = [s.mat, _specHasPipe(s) ? s.ptype : '', s.size ? 'Φ' + s.size : '', s.pqty ? s.pqty + '本' : ''];
+  if (withL !== false && s.pipeL) a.push(_specM(s.pipeL));
+  return a.filter(Boolean).join(' ');
+}
+// 日報の pipes（PDF・CSV・他アプリ向けの旧形式）は施工情報から作る。入力は施工情報の1か所だけ
+function _specPipes(list){
+  return (list || []).filter(s => _specHasPipe(s) || (s.pipeL && !s.type && !s.W && !s.L)).map(s => ({
+    mat:s.mat || '', type:_specHasPipe(s) ? (s.ptype || '') : '', size:s.size || '', qty:s.pqty || '', unit:'本',
+    meter:_specNum(s.pipeL) != null ? _specFmt(_specNum(s.pipeL)) : (s.pipeL || ''),
+    dp:s.dp ? _specM(s.dp) : '', kanka:s.dph ? _specM(s.dph) : '', note:[s.hata ? 'No.' + s.hata : '', s.note].filter(Boolean).join(' ')
+  }));
+}
+// 以前の日報（「使用配管数・管種」欄に入れていた）を開いたら、配管を施工情報へ移す
+function _specWithOldPipes(specs, pipes){
+  const list = (specs || []).map(s => Object.assign({}, s));
+  const ps = (pipes || []).filter(p => p && (p.mat || p.size || p.qty || p.meter));
+  if (!ps.length || list.some(_specHasPipe)) return list;
+  const hadL = list.some(s => _specNum(s.pipeL) != null);
+  const m = v => { const n = _specNum(v); return n == null ? '' : _specFmt(n); };
+  ps.forEach((p, i) => {
+    const h = (String(p.note || '').match(/No\.(\S+)\s*$/) || [])[1] || '';
+    let s = (h && list.find(x => x.hata === h && !_specHasPipe(x))) || (list[i] && !_specHasPipe(list[i]) ? list[i] : null);
+    if (!s) { s = { pat:'n', kbn:'kari', hata:h }; list.push(s); }
+    s.mat = p.mat || ''; s.ptype = p.type || ''; s.size = p.size || ''; s.pqty = p.qty || '';
+    if (!hadL && !s.pipeL && p.meter) s.pipeL = m(p.meter) || p.meter;
+    if (!s.dp && p.dp) s.dp = m(p.dp) || p.dp;
+    if (!s.dph && p.kanka) s.dph = m(p.kanka) || p.kanka;
+    const pn = String(p.note || '').replace(/\s*No\.\S+\s*$/, '').trim();
+    if (pn && String(s.note || '').indexOf(pn) < 0) s.note = [s.note, pn].filter(Boolean).join('　');
+  });
+  return list;
 }
 function _specPipeTotal(list){
   const v = (list || []).map(s => _specNum(s.pipeL)).filter(n => n != null);
@@ -1703,6 +1666,12 @@ function specRowTemplate(id, d){
       ${num('dph','配管下H','0.30')}
       <div><label>床付け（DP＋配管下H）</label><div class="fixed-value" data-out="yuka">―</div></div>
       <div><label>路床厚（床付け−構成）</label><div class="fixed-value" data-out="rsT">―</div></div>
+      <div class="full spec-sub">使用配管（管種・本数）</div>
+      <div><label>管種</label><select data-field="mat"><option value="">― 選択 ―</option>${PIPE_MATS.concat(d.mat && PIPE_MATS.indexOf(d.mat) < 0 ? [d.mat] : []).map(o => `<option value="${escapeHtml(o)}" ${o === d.mat ? 'selected' : ''}>${escapeHtml(o)}</option>`).join('')}</select></div>
+      <div><label>品種</label><select data-field="ptype-select">${PIPE_TYPE_OPTIONS.map(o => `<option value="${o}" ${o === _specPtypeSel(d.ptype) ? 'selected' : ''}>${o}</option>`).join('')}</select>
+        <input type="text" data-field="ptype-free" value="${_specPtypeSel(d.ptype) === 'フリー入力' ? v('ptype') : ''}" placeholder="品種を入力" style="display:${_specPtypeSel(d.ptype) === 'フリー入力' ? 'block' : 'none'};margin-top:6px;"></div>
+      <div><label>呼び径</label><div class="affix-wrap"><span>Φ</span><input type="text" data-field="size" value="${v('size')}" placeholder="150" inputmode="decimal"></div></div>
+      <div><label>本数</label><div class="affix-wrap"><input type="text" data-field="pqty" value="${v('pqty')}" placeholder="10" inputmode="numeric"><span>本</span></div></div>
       ${num('pipeL','配管延長','10.0')}
       <div class="full"><label>備考</label><input type="text" data-field="note" value="${v('note')}"></div>
       <div class="full" data-out="dim" style="font-size:13px;font-weight:700;color:var(--navy);line-height:1.6;"></div>
@@ -1713,6 +1682,7 @@ function specRowTemplate(id, d){
     <button type="button" class="pipe-remove" onclick="removeSpecRow('${id}')">− この箇所を削除</button>
   </div>`;
 }
+function _specPtypeSel(v){ return !v ? '直管' : (PIPE_TYPE_OPTIONS.slice(0, 2).indexOf(v) >= 0 ? v : 'フリー入力'); }
 function addSpecRow(data){
   const id = uid();
   document.getElementById('specList').insertAdjacentHTML('beforeend', specRowTemplate(id, data || {}));
@@ -1729,11 +1699,13 @@ function _specRead(card){
   const g = k => card.querySelector(`[data-field="${k}"]`).value.trim();
   const ts = card.querySelector('[data-field="type-select"]').value;
   const s = { pat: card.dataset.pat || 'n' };
-  SPEC_FIELDS.forEach(k => { s[k] = (k === 'type') ? (ts === '__free__' ? g('type-free') : ts) : g(k); });
+  const ps = card.querySelector('[data-field="ptype-select"]').value;
+  SPEC_FIELDS.forEach(k => { s[k] = (k === 'type') ? (ts === '__free__' ? g('type-free') : ts) : (k === 'ptype') ? (ps === 'フリー入力' ? g('ptype-free') : ps) : g(k); });
   if (s.kbn !== 'hon') s.kbn = 'kari';
+  if (!_specHasPipe(s)) s.ptype = '';   // 品種は既定で「直管」が選ばれているので、配管が無ければ記録しない
   return s;
 }
-function _specHas(s){ return SPEC_FIELDS.some(k => k !== 'kbn' && String((s || {})[k] || '').trim()); }
+function _specHas(s){ return SPEC_FIELDS.some(k => k !== 'kbn' && k !== 'ptype' && String((s || {})[k] || '').trim()); }
 function collectSpecs(){
   return [...document.querySelectorAll('#specList .pipe-card')].map(_specRead).filter(_specHas);
 }
@@ -1751,7 +1723,7 @@ function updateSpecs(){
     if (q.as != null) parts.push('AS ' + _r2(q.as).toFixed(2) + 't');
     if (q.rb != null) parts.push('路盤 ' + _r2(q.rb).toFixed(2) + 'm³');
     if (q.rs != null) parts.push('路床 ' + _r2(q.rs).toFixed(2) + 'm³');
-    if (q.pipe != null) parts.push('配管 ' + _r2(q.pipe).toFixed(2) + 'm');
+    if (q.pipe != null || _specHasPipe(s)) parts.push('配管 ' + [_specPipeText(s, false), q.pipe != null ? _r2(q.pipe).toFixed(2) + 'm' : ''].filter(Boolean).join(' '));
     // 路盤構成を選んだのに数量に要る欄が空ならオレンジ
     const miss = k => { const el = card.querySelector(`[data-field="${k}"]`); (el.closest('.affix-wrap') || el).classList.toggle('spec-miss', !!s.type && !String(s[k] || '').trim()); };
     miss('W'); miss('L'); miss('dp'); miss('dph');
@@ -1800,7 +1772,7 @@ function populateSpecs(list){
 }
 // 空欄だけを埋める。入れた項目名を返す
 function _specFill(card, e){
-  const cur = _specRead(card), names = { type:'路盤構成', W:'W', L:'L', dp:'DP', dph:'配管下H', pipeL:'配管延長', note:'備考', hata:'旗揚げ番号' };
+  const cur = _specRead(card), names = { type:'路盤構成', W:'W', L:'L', dp:'DP', dph:'配管下H', mat:'管種', ptype:'品種', size:'呼び径', pqty:'本数', pipeL:'配管延長', note:'備考', hata:'旗揚げ番号' };
   const filled = [];
   SPEC_FIELDS.forEach(k => {
     if (cur[k] || e[k] == null || e[k] === '') return;
@@ -1808,6 +1780,13 @@ function _specFill(card, e){
       const sel = card.querySelector('[data-field="type-select"]');
       sel.innerHTML = _specTypeHTML(e.type);
       card.querySelector('[data-field="type-free"]').style.display = 'none';
+    } else if (k === 'ptype') {
+      const sel = card.querySelector('[data-field="ptype-select"]'), fr = card.querySelector('[data-field="ptype-free"]');
+      sel.value = _specPtypeSel(e.ptype); fr.value = sel.value === 'フリー入力' ? e.ptype : ''; fr.style.display = sel.value === 'フリー入力' ? 'block' : 'none';
+    } else if (k === 'mat') {
+      const sel = card.querySelector('[data-field="mat"]');
+      if (![...sel.options].some(o => o.value === e.mat)) sel.insertAdjacentHTML('beforeend', `<option value="${escapeHtml(e.mat)}">${escapeHtml(e.mat)}</option>`);
+      sel.value = e.mat;
     } else card.querySelector(`[data-field="${k}"]`).value = e[k];
     filled.push(names[k]);
   });
@@ -1837,6 +1816,14 @@ function _specFromOrder(r){
   });
   if (!out.length) out.push(Object.assign({}, base, { pat: r.hp_W ? 'hp' : 'n', W:_specFmt(r.hp_W), L:_specFmt(r.hp_L) }));
   if (pipeL > 0) out[0].pipeL = _specFmt(pipeL);   // 配管延長は1番号につき1回だけ
+  // 使用配管（管種・品種・呼び径・本数）。2種類目以降は備考に書く
+  const pp = (r.pipes || []).filter(p => p && (p.mat || p.diam || p.N != null));
+  if (pp.length) {
+    const p0 = pp[0], kind = p => p.kind === '曲げ管' ? '曲げ管' : (p.kind === '直管' || !p.kind ? '直管' : p.kind);
+    Object.assign(out[0], { mat:p0.mat || '', ptype:kind(p0), size:String(p0.diam || '').replace(/[^\d.]/g, ''), pqty:p0.N != null ? String(p0.N) : '' });
+    const more = pp.slice(1).map(p => [p.mat, kind(p), p.diam ? 'Φ' + String(p.diam).replace(/[^\d.]/g, '') : '', p.N != null ? p.N + '本' : '', p.totalL ? p.totalL + 'm' : ''].filter(Boolean).join(' '));
+    if (more.length) out[0].note = [out[0].note, '他の配管: ' + more.join('、')].filter(Boolean).join('　');
+  }
   return out;
 }
 function _specMerge(orders, works, checks){
@@ -1864,7 +1851,7 @@ function _specMerge(orders, works, checks){
         WorkRecord.srcLabel(s.dp || s.W) || '作業記録');
   });
   return [].concat(...Object.keys(by).sort((a,b) => a.localeCompare(b, 'ja', { numeric:true })).map(h => by[h]))
-    .filter(e => e.type || e.W || e.L || e.dp || e.dph || e.pipeL);
+    .filter(e => e.type || e.W || e.L || e.dp || e.dph || e.pipeL || e.mat || e.size);
 }
 function _specSameSite(sid, name){
   return r => {
@@ -1983,6 +1970,7 @@ document.addEventListener('change', e => {
   const card = t.closest('#specList .pipe-card');
   if (!card) return;
   if (t.dataset.field === 'type-select') card.querySelector('[data-field="type-free"]').style.display = t.value === '__free__' ? 'block' : 'none';
+  if (t.dataset.field === 'ptype-select') card.querySelector('[data-field="ptype-free"]').style.display = t.value === 'フリー入力' ? 'block' : 'none';
   if (t.dataset.field === 'type-select' || t.dataset.field === 'type-free' || t.dataset.field === 'kbn') _specApplyType(card, true);
   if (t.dataset.field === 'hata') _specFillByHata(card).catch(err => console.warn('[spec]', err));
   updateSpecs();
@@ -1992,7 +1980,7 @@ document.addEventListener('change', e => {
 function specsSummary(list){
   return (list || []).map(s => [s.hata ? 'No.' + s.hata : '', s.type ? '路盤構成:' + s.type + (s.kbn === 'hon' ? '（本復旧）' : '') : '',
     (s.asT || s.totT) ? 'AS厚' + (s.asT || '―') + 'mm／構成厚' + (s.totT || '―') + 'mm' : '', _specDimText(s),
-    s.pipeL ? '配管延長=' + _specM(s.pipeL) : '', s.note].filter(Boolean).join(' ')).join(' / ');
+    _specHasPipe(s) ? '配管:' + _specPipeText(s) : (s.pipeL ? '配管延長=' + _specM(s.pipeL) : ''), s.note].filter(Boolean).join(' ')).join(' / ');
 }
 function buildSpecPrintHTML(r){
   const list = (r.workSpecs && r.workSpecs.length) ? r.workSpecs : [{}];
@@ -2003,14 +1991,14 @@ function buildSpecPrintHTML(r){
     return `<tr><td>${g(s.hata)}</td><td>${g(s.type)}${(q.asT != null || q.totT != null) ? '<br><span style="font-size:8px;">AS ' + (q.asT == null ? '―' : q.asT) + '＋路盤 ' + (q.rbT == null ? '―' : q.rbT) + '（計 ' + (q.totT == null ? '―' : q.totT) + 'mm）' + (s.kbn === 'hon' ? ' 本復旧' : '') + '</span>' : ''}</td><td>${g(_specM(s.W))}</td><td>${g(_specM(s.L))}</td>
       <td>${y == null ? '' : _specFmt(y) + 'm'}${(s.dp || s.dph) ? '<br><span style="font-size:8px;">（DP ' + (g(_specM(s.dp)) || '―') + '＋管下H ' + (g(_specM(s.dph)) || '―') + '）</span>' : ''}</td>
       <td>${q2(q.as)}</td><td>${q2(q.rb)}</td><td>${q2(q.rs)}</td>
-      <td>${g(_specM(s.pipeL))}</td><td>${g(s.note)}</td></tr>`;
+      <td>${g(_specPipeText(s))}</td><td>${g(s.note)}</td></tr>`;
   }).join('');
   const qt = _specQtyTotal(list), qs = k => qt.n[k] ? qt[k].toFixed(2) : '';
   return `
     <div class="p-section">
       <div class="p-head">本日の施工情報</div>
       <table class="p-pipe">
-        <thead><tr><th>旗揚げ</th><th>路盤構成</th><th>W</th><th>L</th><th>床付け（DP＋配管下H）</th><th>AS(t)</th><th>路盤(m³)<br><span style="font-size:7px;">嵩増1.25</span></th><th>路床(m³)<br><span style="font-size:7px;">嵩増1.25</span></th><th>配管延長</th><th>備考</th></tr></thead>
+        <thead><tr><th>旗揚げ</th><th>路盤構成</th><th>W</th><th>L</th><th>床付け（DP＋配管下H）</th><th>AS(t)</th><th>路盤(m³)<br><span style="font-size:7px;">嵩増1.25</span></th><th>路床(m³)<br><span style="font-size:7px;">嵩増1.25</span></th><th>使用配管<br><span style="font-size:7px;">管種・呼び径・本数・延長</span></th><th>備考</th></tr></thead>
         <tbody>${rows}${(qt.n.as || qt.n.rb || qt.n.rs || qt.n.pipe) ? `<tr><td colspan="5" style="text-align:right;font-weight:700;">合計</td><td style="font-weight:700;">${qs('as')}</td><td style="font-weight:700;">${qs('rb')}</td><td style="font-weight:700;">${qs('rs')}</td><td style="font-weight:700;">${qt.n.pipe ? qs('pipe') + 'm' : ''}</td><td></td></tr>` : ''}</tbody>
       </table>
     </div>`;
@@ -2299,7 +2287,7 @@ function collectFormData(){
     witnesses: collectWitnesses(),
     workContent: document.getElementById('workContent').value.trim(),
     workSpecs: collectSpecs(),
-    pipes: collectPipes(),
+    pipes: [],
     irregular: document.getElementById('irregular').value.trim(),
     safety: document.getElementById('safety').value.trim(),
     notice: document.getElementById('notice').value.trim(),
@@ -2307,6 +2295,8 @@ function collectFormData(){
     creator: document.getElementById('creator').value.trim()
   };
   DYNAMIC_SECTIONS.forEach(cfg => { data[cfg.key] = collectDynSection(cfg.key); });
+  data.pipes = _specPipes(data.workSpecs);   // 使用配管は施工情報から作る（PDF・CSV・旧形式の読み手用）
+  data.reportMode = _reportMode;             // 施工業者用／施工管理用（PDF・CSVでダンプ・搬入を出すか）
   data.orderRef = ORDER_REF || null;   // 発注計算の参考値（PDF・復元でも持ち回る）
   const qt = _specQtyTotal(data.workSpecs);   // 本日の数量（20日締め集計に使う）
   data.qty = { as:qt.n.as ? qt.as : null, rb:qt.n.rb ? qt.rb : null, rs:qt.n.rs ? qt.rs : null, pipe:qt.n.pipe ? qt.pipe : null };
@@ -2339,9 +2329,7 @@ function populateForm(data){
   document.getElementById('notice').value = data.notice || '';
   document.getElementById('tomorrow').value = data.tomorrow || '';
   document.getElementById('creator').value = data.creator || '';
-  populateSpecs(data.workSpecs);
-  document.getElementById('pipeList').innerHTML = '';
-  (data.pipes && data.pipes.length ? data.pipes : []).forEach(p=>addPipeRow(p));
+  populateSpecs(_specWithOldPipes(data.workSpecs, data.pipes));
   document.getElementById('witnessList').innerHTML = '';
   const witnesses = normalizeWitnesses(data);
   (witnesses.length ? witnesses : [{}]).forEach(w=>addWitnessRow(w));
@@ -2557,8 +2545,10 @@ function witnessesSummary(r){
   if(!list.length) return '';
   return list.map(w=>`${w.org||''} ${w.name||''}`.trim()).join(' / ');
 }
-function reportToRow(r){
-  const dynValues = DYNAMIC_SECTIONS.map(cfg => dynSectionSummary(r[cfg.key], cfg.fields));
+// 施工管理用だけのCSVはダンプ台数・搬入数量の列を出さない
+const CSV_HEADERS_KANRI = [...CSV_HEADERS_BASE1, ...CSV_HEADERS_BASE2, ...CSV_HEADERS_QTY];
+function reportToRow(r, kanri){
+  const dynValues = kanri ? [] : DYNAMIC_SECTIONS.map(cfg => dynSectionSummary(r[cfg.key], cfg.fields));
   return [r.workDate, r.siteName, r.chief, r.worker, r.workerCount, r.weather, r.temp, r.timeStart, r.timeEnd, r.machinery, witnessesSummary(r), r.workContent, specsSummary(r.workSpecs), r.safety,
     ...dynValues,
     pipesSummary(r.pipes), r.irregular, r.notice, r.tomorrow, r.creator, ..._reportQtyRow(r)];
@@ -2685,12 +2675,15 @@ function exportCloseCSV(){
 function exportSingleCSV(id){
   const r = loadReports().find(x=>x.id===id);
   if(!r) return;
-  downloadCSV(`作業日報_${r.workDate||'未設定'}_${r.siteName||''}.csv`, [CSV_HEADERS, reportToRow(r)]);
+  const k = _isKanri(r);
+  downloadCSV(`作業日報_${r.workDate||'未設定'}_${r.siteName||''}.csv`, [k ? CSV_HEADERS_KANRI : CSV_HEADERS, reportToRow(r, k)]);
 }
 function exportAllCSV(){
   const list = loadReports();
   if(!list.length){ showToast('出力するデータがありません'); return; }
-  const rows = [CSV_HEADERS, ...list.map(reportToRow)];
+  // 施工管理用の日報だけならダンプ・搬入の列を出さない。施工業者用が混ざるときは列を残す（施工管理用の行は空欄）
+  const k = list.every(_isKanri);
+  const rows = [k ? CSV_HEADERS_KANRI : CSV_HEADERS, ...list.map(r => reportToRow(_isKanri(r) ? Object.assign({}, r, Object.fromEntries(DYNAMIC_SECTIONS.map(c => [c.key, []]))) : r, k))];
   downloadCSV(`作業日報_全件_${todayStr()}.csv`, rows);
 }
 
@@ -2840,8 +2833,12 @@ function buildDynSectionHTML(cfg, rows){
     </div>`;
 }
 
+function _isKanri(r){ return !!r && r.reportMode === 'kanri'; }
 function buildPrintHTML(r){
   const g = (v)=> v ? escapeHtml(v) : '';
+  const kanri = _isKanri(r);
+  // 使用配管は施工情報の表に入る。以前の日報（施工情報に配管が無い）だけ別表で出す
+  const oldPipes = !(r.workSpecs || []).some(_specHasPipe) && (r.pipes || []).length;
   const pipes = (r.pipes && r.pipes.length) ? r.pipes : [{}];
   const pipeRows = pipes.map(p=>`
     <tr>
@@ -2882,15 +2879,15 @@ function buildPrintHTML(r){
       <div class="p-box">${g(r.safety)}</div>
     </div>
 
-    ${DYNAMIC_SECTIONS.map(cfg => buildDynSectionHTML(cfg, r[cfg.key])).join('')}
+    ${kanri ? '' : DYNAMIC_SECTIONS.map(cfg => buildDynSectionHTML(cfg, r[cfg.key])).join('')}
 
-    <div class="p-section">
+    ${oldPipes ? `<div class="p-section">
       <div class="p-head">使用配管数・管種</div>
       <table class="p-pipe">
         <thead><tr><th>管種</th><th>品種</th><th>呼び径</th><th>数量</th><th>単位</th><th>配管延長</th><th>埋設深さ(DP)</th><th>管下H</th><th>備考</th></tr></thead>
         <tbody>${pipeRows}</tbody>
       </table>
-    </div>
+    </div>` : ''}
 
     <div class="p-section">
       <div class="p-head">イレギュラー事項</div>
@@ -2914,8 +2911,8 @@ function buildPrintHTML(r){
     </div>
 
     <div class="p-datablock">
-      ${buildOrderRefPrintHTML(r)}
-      ${_hideZero ? '<div class="p-datalabel">※ 0台・0㎥の行は表示を省略しています。下の復元用データには全件含まれているため、取り込み後にボタンで表示できます。</div>' : ''}
+      ${kanri ? '' : buildOrderRefPrintHTML(r)}
+      ${(_hideZero && !kanri) ? '<div class="p-datalabel">※ 0台・0㎥の行は表示を省略しています。下の復元用データには全件含まれているため、取り込み後にボタンで表示できます。</div>' : ''}
       <div class="p-datalabel">―― この行は本アプリでの記録復元用データです。削除しないでください ――</div>
       ${DATA_MARK_START}${encodeReportData(r)}${DATA_MARK_END}
     </div>
@@ -2955,7 +2952,8 @@ function encodeReportData(r){
     siteName:r.siteName, workDate:r.workDate, chief:r.chief, worker:r.worker, workerCount:r.workerCount,
     weather:r.weather, temp:r.temp, timeStart:r.timeStart, timeEnd:r.timeEnd,
     machinery:r.machinery, witnesses:normalizeWitnesses(r), workContent:r.workContent, workSpecs:r.workSpecs||[], pipes:r.pipes||[],
-    irregular:r.irregular, safety:r.safety, notice:r.notice, tomorrow:r.tomorrow, creator:r.creator
+    irregular:r.irregular, safety:r.safety, notice:r.notice, tomorrow:r.tomorrow, creator:r.creator,
+    reportMode:r.reportMode || 'gyosha'
   };
   DYNAMIC_SECTIONS.forEach(cfg => { payload[cfg.key] = r[cfg.key] || []; });
   payload.orderRef = r.orderRef || null;   // 発注計算の参考値も同梱（別端末で復元できる）
@@ -3193,10 +3191,8 @@ function showToast(msg, ms){
   document.getElementById('headerSub').textContent = 'DAILY SITE REPORT';
   buildDynamicSectionsHTML();
   try { buildSiteOptions(); renderOrderRef(); } catch(e) {}
+  try { restoreReportView(); } catch(e) {}
   restoreDraftOnBoot();
-  if(!document.getElementById('pipeList').children.length){
-    addPipeRow();
-  }
 
   try { applyHideZero(); } catch(e) {}
 
