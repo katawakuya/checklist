@@ -233,6 +233,8 @@
   /* 本日の施工情報：入力する欄＝青、自動計算＝灰色、入力が必要＝オレンジ（発注計算の「必須」と同じ色） */
   #specList .pipe-grid input, #specList .pipe-grid select{ background:#eaf3ff; border-color:#7fb0ea; }
   #pipeDayBox .pipe-grid input{ background:#eaf3ff; border-color:#7fb0ea; }
+  /* 自動の値は入力欄の文字と同じ大きさ・赤寄りのオレンジの文字で目立たせる（枠や背景は付けない：オレンジ枠＝要入力・手入力中と区別） */
+  #pipeDayBox .pipe-auto{ font-size:15px; font-weight:800; color:#e8590c; }
   #specList .pipe-grid .affix-wrap{ border-color:#7fb0ea; background:#eaf3ff; }
   #specList .pipe-grid .affix-wrap input{ background:#eaf3ff; }
   #specList .pipe-grid input:focus, #specList .pipe-grid select:focus{ background:#fff; outline:2px solid #3b82f6; }
@@ -1926,7 +1928,7 @@ function updateSpecs(){
   if (pa) {
     pa.innerHTML = qt.manual
       ? '✏ <b>手入力 ' + qt.pipe.toFixed(2) + 'm</b> を使います（自動の値は ' + (tot == null ? '―' : _specFmt(tot) + 'm') + '）'
-      : (fd.pipeDayManual ? '<span style="color:var(--danger);">⚠ 数字で入れてください。今は自動の値を使います。</span>　' : '') + '自動の値：' + (tot == null ? '―' : '<b>' + _specFmt(tot) + 'm</b>');
+      : (fd.pipeDayManual ? '<span style="color:var(--danger);">⚠ 数字で入れてください。今は自動の値を使います。</span>　' : '') + '<span class="pipe-auto">自動の値：' + (tot == null ? '―' : _specFmt(tot) + 'm') + '</span>';
     pr.style.display = (qt.manual || pr.value.trim()) ? 'block' : 'none';
     pm.style.background = qt.manual ? '#fff7ed' : '';
     document.getElementById('pipeDayBox').style.borderColor = qt.manual ? '#f59e0b' : '#cbd5e1';
