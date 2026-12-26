@@ -869,7 +869,8 @@ function switchTab(tab){
 }
 
 /* ---------- pipe rows ---------- */
-const PIPE_TYPE_OPTIONS = ['直管','曲げ管','フリー入力'];
+const PIPE_TYPE_OPTIONS = ['直管','曲げ管','フリー入力'];   // 品種
+const PIPE_MATS = ['PV','ECVP'];                          // 管種（発注計算と共通）
 function pipeRowTemplate(id, data){
   data = data || {};
   const f = (k)=> data[k] ? String(data[k]).replace(/"/g,'&quot;') : '';
@@ -883,12 +884,19 @@ function pipeRowTemplate(id, data){
   <div class="pipe-card" data-pipe-id="${id}">
     <span class="pipe-num">#${document.querySelectorAll('#pipeList .pipe-card').length + 1}</span>
     <div class="pipe-grid">
-      <div class="full">
+      <div>
         <label>管種</label>
+        <select data-field="mat">
+          <option value="">― 選択 ―</option>
+          ${PIPE_MATS.concat(data.mat && !PIPE_MATS.includes(data.mat) ? [data.mat] : []).map(o=>`<option value="${escapeHtml(o)}" ${o===data.mat?'selected':''}>${escapeHtml(o)}</option>`).join('')}
+        </select>
+      </div>
+      <div>
+        <label>品種</label>
         <select data-field="type-select" onchange="togglePipeTypeFree('${id}')">
           ${PIPE_TYPE_OPTIONS.map(o=>`<option value="${o}" ${o===typeSelectVal?'selected':''}>${o}</option>`).join('')}
         </select>
-        <input type="text" data-field="type-free" value="${f2(typeFreeVal)}" placeholder="管種を入力" style="display:${typeFreeShow?'block':'none'};margin-top:6px;">
+        <input type="text" data-field="type-free" value="${f2(typeFreeVal)}" placeholder="品種を入力" style="display:${typeFreeShow?'block':'none'};margin-top:6px;">
       </div>
       <div>
         <label>呼び径</label>
@@ -999,11 +1007,12 @@ function collectPipes(){
     const typeSel = card.querySelector('[data-field="type-select"]').value;
     const typeFree = card.querySelector('[data-field="type-free"]').value.trim();
     row.type = (typeSel === 'フリー入力') ? typeFree : typeSel;
+    row.mat = card.querySelector('[data-field="mat"]').value;
     row.unit = '本';
     card.querySelectorAll('input[data-field]:not([data-field="type-free"])').forEach(inp=>{
       row[inp.dataset.field] = inp.value.trim();
     });
-    const hasContent = row.type || row.size || row.qty || row.meter || row.dp || row.kanka || row.note;
+    const hasContent = row.mat || row.type || row.size || row.qty || row.meter || row.dp || row.kanka || row.note;
     if(hasContent) rows.push(row);
   });
   return rows;
@@ -1168,6 +1177,7 @@ function summarizeOrder(recs){
     pipes: [].concat(...recs.map(r => {
       const d = (r.dims && (r.dims.n || r.dims.k || r.dims.ns || r.dims.ks)) || {};
       return (r.pipes || []).map(p => ({
+        mat:  p.mat || '',
         type: p.kind === '曲げ管' ? '曲げ管' : (p.kind === '直管' || !p.kind ? '直管' : p.kind),
         size: String(p.diam || '').replace(/[^\d.]/g, ''),
         qty:  p.N != null ? String(p.N) : '',
@@ -1508,7 +1518,7 @@ function importPipesFromOrderRef(){
   if (existing.length && !confirm('配管欄に入力済みの ' + existing.length + '件 があります。\n発注計算の配管 ' + pipes.length + '件 を後ろに追加しますか？')) return;
   // 何も入っていない空の配管カードは取り除いてから追加する
   document.querySelectorAll('#pipeList .pipe-card').forEach(card => {
-    const empty = [...card.querySelectorAll('input[data-field]')].every(i => !i.value.trim());
+    const empty = [...card.querySelectorAll('input[data-field]')].every(i => !i.value.trim()) && !card.querySelector('[data-field="mat"]').value;
     if (empty) card.remove();
   });
   pipes.forEach(p => addPipeRow(p));
@@ -2388,7 +2398,7 @@ function csvEscape(v){
 }
 function pipesSummary(pipes){
   if(!pipes || !pipes.length) return '';
-  return pipes.map(p=>`${p.type||''} ${p.size?'Φ'+p.size:''} ${p.qty||''}${p.unit||''} ${p.meter?p.meter+'m':''} DP:${p.dp||''} 管下H:${p.kanka||''} ${p.note||''}`.trim()).join(' / ');
+  return pipes.map(p=>`${p.mat||''} ${p.type||''} ${p.size?'Φ'+p.size:''} ${p.qty||''}${p.unit||''} ${p.meter?p.meter+'m':''} DP:${p.dp||''} 管下H:${p.kanka||''} ${p.note||''}`.trim()).join(' / ');
 }
 function downloadCSV(filename, rows){
   const bom = '\uFEFF';
@@ -2577,7 +2587,7 @@ function buildPrintHTML(r){
   const pipes = (r.pipes && r.pipes.length) ? r.pipes : [{}];
   const pipeRows = pipes.map(p=>`
     <tr>
-      <td>${g(p.type)}</td><td>${p.size?('Φ'+g(p.size)):''}</td><td>${g(p.qty)}</td><td>${g(p.unit)}</td>
+      <td>${g(p.mat)}</td><td>${g(p.type)}</td><td>${p.size?('Φ'+g(p.size)):''}</td><td>${g(p.qty)}</td><td>${g(p.unit)}</td>
       <td>${p.meter?(g(p.meter)+'m'):''}</td><td>${g(p.dp)}</td><td>${g(p.kanka)}</td><td>${g(p.note)}</td>
     </tr>`).join('');
 
@@ -2619,7 +2629,7 @@ function buildPrintHTML(r){
     <div class="p-section">
       <div class="p-head">使用配管数・管種</div>
       <table class="p-pipe">
-        <thead><tr><th>管種</th><th>呼び径</th><th>数量</th><th>単位</th><th>配管延長</th><th>埋設深さ(DP)</th><th>管下H</th><th>備考</th></tr></thead>
+        <thead><tr><th>管種</th><th>品種</th><th>呼び径</th><th>数量</th><th>単位</th><th>配管延長</th><th>埋設深さ(DP)</th><th>管下H</th><th>備考</th></tr></thead>
         <tbody>${pipeRows}</tbody>
       </table>
     </div>
